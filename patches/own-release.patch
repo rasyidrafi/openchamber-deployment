@@ -1,0 +1,16 @@
+diff --git a/packages/web/server/lib/package-manager.ts b/packages/web/server/lib/package-manager.ts
+index 5ff7148..3e99f53 100644
+--- a/packages/web/server/lib/package-manager.ts
++++ b/packages/web/server/lib/package-manager.ts
+@@ -778,6 +778,11 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
+ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise<UpdateCheckResult> {
+   const currentVersion = options.currentVersion || getCurrentVersion();
+   const pm = detectPackageManager();
++  // This build comes from the deployment repository's own GitHub release, not
++  // the public npm package; never offer or install an upstream npm update here.
++  if (/\+oc\.\d+$/.test(String(currentVersion))) {
++    return { available: false, currentVersion, version: currentVersion, packageManager: pm, updateCommand: 'openchamber update' };
++  }
+   const appType = normalizeAppType(options.appType);
+   const platform = normalizePlatform(options.platform);
+ 

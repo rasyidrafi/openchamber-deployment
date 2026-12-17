@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lock.sh
+
+source_dir=${OPENCHAMBER_SOURCE_DIR:-"$PWD/openchamber"}
+mode=${1:-prepare}
+case "$mode" in
+  prepare|--check|--switch) ;;
+  *) echo 'Usage: scripts/prepare-upstream [--check [revision]]' >&2; exit 2 ;;
+esac
+
+if [[ ! -e "$source_dir/.git" ]]; then
+  echo 'Run git submodule update --init --recursive first.' >&2
+  exit 1
+fi
+dirty=$(git -C "$source_dir" status --porcelain --untracked-files=all)
+if [[ -n "$dirty" ]]; then
+  echo 'The openchamber checkout has uncommitted changes. Commit or move them before preparing.' >&2
+  exit 1
+fi
+revision=$(git -C "$source_dir" rev-parse --verify --end-of-options "${2:-HEAD}^{commit}")
+staging=$(mktemp -d "$PWD/.upstream-prepare.XXXXXX")
+cleanup() {
+  # An interrupted swap must not discard the last good tree.
+  if [[ -d "$staging/old" && ! -e .upstream ]]; then
+    mv -T "$staging/old" .upstream || return 1
+  fi
+  rm -rf "$staging"
+}
+trap cleanup EXIT
+tree="$staging/source"
+mkdir "$tree"
+git -C "$source_dir" archive "$revision" | tar -x -C "$tree"
+for patch in patches/compact-control-tool.patch patches/own-release.patch; do
+  echo "Checking $patch"
+  GIT_CEILING_DIRECTORIES="$staging" git -C "$tree" apply --whitespace=error < "$patch"
+done
+mkdir -p "$tree/packages/web/server/lib/agent-tool"
+for overlay in self-host/agent-tool/*; do
+  dest="$tree/packages/web/server/lib/agent-tool/${overlay##*/}"
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    echo "Upstream now supplies ${overlay##*/}. Reconcile the self-hosted overlay first." >&2
+    exit 1
+  fi
+  cp "$overlay" "$dest"
+done
+
+node --input-type=module - "$tree" "$revision" "$source_dir" <<'JS'
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+const [, , tree, revision, sourceDir] = process.argv;
+const manifest = JSON.parse(readFileSync(`${tree}/packages/web/package.json`, 'utf8'));
+let tag = '';
+try {
+  tag = execFileSync('git', ['-C', sourceDir, 'describe', '--tags', '--exact-match', revision], { encoding: 'utf8' }).trim();
+} catch {}
+writeFileSync(`${tree}/.openchamber-source.json`, JSON.stringify({
+  revision,
+  tag: /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag) ? tag : null,
+  upstreamVersion: manifest.version,
+}) + '\n');
+console.log('OpenChamber', manifest.version, revision, tag || '(untagged)');
+JS
+
+if [[ "$mode" == --check ]]; then exit 0; fi
+if [[ -e .upstream || -L .upstream ]]; then
+  if [[ ! -f .upstream/.openchamber-source.json || -L .upstream ]]; then
+    echo 'Move the old unmarked .upstream directory aside once before upgrading.' >&2
+    exit 1
+  fi
+fi
+if [[ "$mode" == --switch ]]; then
+  git -C "$source_dir" switch --detach "$revision"
+fi
+# Only replace a generated tree after all patches and overlays succeeded.
+if [[ -d .upstream ]]; then mv -T .upstream "$staging/old"; fi
+mv -T "$tree" .upstream

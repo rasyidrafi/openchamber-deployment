@@ -1,0 +1,400 @@
+diff --git a/packages/web/server/lib/agent-tool/external-plugin-fragment.ts b/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
+index e869848..5562291 100644
+--- a/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
++++ b/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
+@@ -25,7 +25,7 @@ const OPENCODE_TOOLS_REPLACED_BY_IMAGE = ['experimental_image_generate', 'genera
+ 
+ export const createDynamicAgentToolPluginFragment = () => {
+   const namespaceLines = Object.entries(CODE_MODE_CATALOG_LINES).map(([name, description]) => {
+-    const flag = name === 'openchamber' ? 'control' : name.replace('openchamber_', '');
++    const flag = ['openchamber', 'openchamber_lead', 'openchamber_pool'].includes(name) ? 'control' : name.replace('openchamber_', '');
+     return `      if (enabled.${flag}) tools.namespace(${JSON.stringify({ name, description })})`;
+   });
+ 
+@@ -106,6 +106,9 @@ ${allEntries.image}      }`,
+         if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
+       }
+     })
++    await ctx.session.hook("context", async (draft) => {
++      await gateCompactControlTools(draft, ctx)
++    })
+     await ctx.session.hook("prompt", (event) => {
+       if (!resolveConnection()) return
+       if (isAgentPrompt(event.metadata)) return
+diff --git a/packages/web/server/lib/agent-tool/runtime.test.js b/packages/web/server/lib/agent-tool/runtime.test.js
+index 54c3cb0..d07a636 100644
+--- a/packages/web/server/lib/agent-tool/runtime.test.js
++++ b/packages/web/server/lib/agent-tool/runtime.test.js
+@@ -12,7 +12,7 @@ import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
+ import { createOpenChamberControlService } from '../openchamber-control/service.js';
+ import { createProjectContextRuntime } from '../project-context/runtime.js';
+ import { createProjectIdFromPath } from '../projects/project-id.js';
+-import { AGENT_TOOL_ACTION_TITLES, OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, OPENCHAMBER_CONTROL_ACTION_DEFINITIONS } from '../openchamber-control/actions.js';
++import { AGENT_TOOL_ACTION_TITLES, OPENCHAMBER_CONTROL_ACTION_DEFINITIONS } from '../openchamber-control/actions.js';
+ 
+ const temporaryDirectories = [];
+ 
+@@ -473,9 +473,12 @@ describe('managed agent tool runtime', () => {
+     expect(preparedEnv.OPENCHAMBER_AGENT_TOOL_TOKEN).toMatch(/^[A-Za-z0-9_-]+$/);
+     const tool = await loadTools(dataDir, 'schema');
+     expect(tool.openchamber).not.toHaveProperty('title');
+-    expect(tool.openchamber.input.properties.action.enum).toEqual(
+-      OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS.map(({ action }) => action),
+-    );
++    expect(tool.openchamber.input.properties.action.enum).toEqual([
++      'projects.list', 'models.search', 'machines.list', 'session.create', 'session.send',
++      'session.list', 'session.messages', 'session.archive', 'session.fork', 'session.moveToWorktree',
++      'session.link', 'session.workState', 'folder.create', 'folder.move', 'work.name',
++      'wait.start', 'wait.stop', 'watch.start', 'watch.read', 'watch.stop', 'file.open',
++    ]);
+     expect(tool.openchamber.input.properties.action.enum).not.toContain('schedule.status');
+     expect(tool.openchamber.description).toContain('A dispatch returns at once');
+     expect(tool.openchamber.description).toContain('returnResult brings its final answer back here');
+@@ -487,7 +490,10 @@ describe('managed agent tool runtime', () => {
+     const controlParameters = tool.openchamber.input.properties.parameters.properties;
+     expect(controlParameters).not.toHaveProperty('wait');
+     expect(controlParameters).not.toHaveProperty('timeout');
+-    expect(controlParameters.returnResult.type).toBe('boolean');
++    expect(controlParameters.options.properties.returnResult.type).toBe('boolean');
++    expect(controlParameters).not.toHaveProperty('returnResult');
++    expect(controlParameters.placement.properties).toHaveProperty('pullRequest');
++    expect(controlParameters.filters.properties).toHaveProperty('withStatus');
+     expect(tool.openchamber.input.properties.parameters.properties.sessionId).toEqual({ type: 'string' });
+   });
+ 
+@@ -509,8 +515,9 @@ describe('managed agent tool runtime', () => {
+     expect(Object.keys(tool.openchamber_web.input.properties.parameters.properties)).toContain('label');
+     expect(Object.keys(tool.openchamber_web.input.properties.parameters.properties)).toContain('value');
+     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('selector');
+-    // The control tool's own `url` names the link session.unlink removes, not a page.
+-    expect(tool.openchamber.input.properties.parameters.properties.url.description).toContain('session.unlink');
++    // Links travel in the control tool's own `link` object, not browser inputs.
++    expect(tool.openchamber.input.properties.parameters.properties.link.description).toContain('session.link');
++    expect(tool.openchamber.input.properties.parameters.properties).not.toHaveProperty('url');
+     // A pull request is waited on through wait.start; pr.watch stays off the agent's list.
+     expect(controlActions).toContain('wait.start');
+     expect(controlActions).not.toContain('pr.watch');
+@@ -794,7 +801,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: true });
+     const tool = await loadTools(dataDir, 'memory');
+ 
+-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_memory']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_memory']);
+     expect(Object.keys(tool.openchamber_memory.input.properties.parameters.properties).sort())
+       .toEqual(['body', 'memoryId', 'scope', 'title', 'type']);
+     // Memory inputs must not leak into the control tool's schema, which the
+@@ -807,7 +814,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false });
+     const tool = await loadTools(dataDir, 'nomemory');
+ 
+-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report']);
+   });
+ 
+   it('injects the plugin when memory is the only tool left on', async () => {
+@@ -823,14 +830,14 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeNotify: true });
+     const tool = await loadTools(dataDir, 'notify');
+ 
+-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_notify']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_notify']);
+     expect(Object.keys(tool.openchamber_notify.input.properties.parameters.properties).sort())
+       .toEqual(['body', 'showWhenFocused', 'title']);
+     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('showWhenFocused');
+ 
+     const { runtime: plain, dataDir: plainDir } = await createRuntime();
+     await prepareManagedEnv(plain, { includeControl: true, includeWeb: false, includeMemory: false });
+-    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_report']);
++    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report']);
+   });
+ 
+   it('exposes image generation as its own tool only when switched on, never behind Code Mode', async () => {
+@@ -838,7 +845,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeImage: true });
+     const tool = await loadTools(dataDir, 'image');
+ 
+-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_image']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_image']);
+     expect(Object.keys(tool.openchamber_image.input.properties.parameters.properties).sort())
+       .toEqual(['aspect', 'count', 'images', 'path', 'prompt', 'resolution']);
+     expect(tool.openchamber_image.options).toEqual({ codemode: false });
+@@ -852,7 +859,7 @@ describe('managed agent tool runtime', () => {
+     const tool = await loadTools(dataDir, 'usage', {}, [], namespaces);
+ 
+     expect(Object.keys(tool)).toEqual(['openchamber_usage']);
+-    expect(Object.keys(tool.openchamber_usage.input.properties.parameters.properties).sort()).toEqual(['providerId', 'target']);
++    expect(Object.keys(tool.openchamber_usage.input.properties.parameters.properties).sort()).toEqual(['minutes', 'providerId', 'remainingPercent', 'reset', 'target', 'window']);
+     expect(tool.openchamber_usage.options).toEqual({ codemode: true });
+     // Its catalog line names when to read it, so agents do not check limits before every task.
+     expect(namespaces).toEqual([expect.objectContaining({ name: 'openchamber_usage', description: expect.stringContaining('when the user asks about limits') })]);
+@@ -994,7 +1001,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
+     const tool = await loadTools(dataDir, 'render');
+ 
+-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_render']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_render']);
+     expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'title', 'ui']);
+     expect(tool.openchamber_render.input.properties.parameters.properties.answerLater.type).toBe('boolean');
+     // It names the clients that cannot answer such a page, and where the question must be.
+@@ -1279,7 +1286,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: false, includeMemory: false });
+     const tools = await loadTools(dataDir, 'schedule');
+ 
+-    expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_report', 'openchamber_schedule']);
++    expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_schedule']);
+     const scheduleActions = tools.openchamber_schedule.input.properties.action.enum;
+     expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle']);
+     expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
+@@ -1334,8 +1341,10 @@ describe('managed agent tool runtime', () => {
+       'openchamber',
+       'openchamber_image',
+       'openchamber_knowledge',
++      'openchamber_lead',
+       'openchamber_memory',
+       'openchamber_notify',
++      'openchamber_pool',
+       'openchamber_render',
+       'openchamber_report',
+       'openchamber_schedule',
+@@ -1535,7 +1544,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
+     const namespaces = [];
+     const { openchamber_render: render, openchamber_report: report, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
+-    const names = ['openchamber', 'openchamber_knowledge', 'openchamber_memory', 'openchamber_notify', 'openchamber_schedule', 'openchamber_web'];
++    const names = ['openchamber', 'openchamber_knowledge', 'openchamber_lead', 'openchamber_memory', 'openchamber_notify', 'openchamber_pool', 'openchamber_schedule', 'openchamber_web'];
+     expect(Object.keys(behindExecute).sort()).toEqual(names);
+     for (const tool of Object.values(behindExecute)) {
+       expect(tool.options).toEqual({ codemode: true });
+@@ -1551,7 +1560,7 @@ describe('managed agent tool runtime', () => {
+     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
+     const fewer = [];
+     await loadTools(dataDir, 'fewer', {}, [], fewer);
+-    expect(fewer.map((namespace) => namespace.name)).toEqual(['openchamber']);
++    expect(fewer.map((namespace) => namespace.name)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool']);
+   });
+ 
+   it('refuses to inject a plugin with no tools in it', async () => {
+diff --git a/packages/web/server/lib/agent-tool/runtime.ts b/packages/web/server/lib/agent-tool/runtime.ts
+index 4c75d9c..47c790f 100644
+--- a/packages/web/server/lib/agent-tool/runtime.ts
++++ b/packages/web/server/lib/agent-tool/runtime.ts
+@@ -4,7 +4,6 @@ import path from 'node:path';
+ import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/guards.js';
+ import {
+   AGENT_TOOL_ACTION_TITLES,
+-  OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS,
+   OPENCHAMBER_IMAGE_ACTION_DEFINITIONS,
+   OPENCHAMBER_KNOWLEDGE_ACTION_DEFINITIONS,
+   OPENCHAMBER_KNOWLEDGE_ACTIONS,
+@@ -14,7 +13,6 @@ import {
+   OPENCHAMBER_SECRET_ACTION_DEFINITIONS,
+   OPENCHAMBER_SECRET_ACTIONS,
+   OPENCHAMBER_SCHEDULE_ACTION_DEFINITIONS,
+-  OPENCHAMBER_USAGE_ACTION_DEFINITIONS,
+   OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS,
+   OPENCHAMBER_PROJECT_ACTIONS_ACTION_DEFINITIONS,
+   OPENCHAMBER_PROJECT_ACTIONS_ACTIONS,
+@@ -55,6 +53,15 @@ import { keepResponseAlive } from './keep-alive.js';
+ import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
+ import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
+ import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError } from './action-parameters.js';
++import {
++  COMPACT_ACTION_TITLES,
++  COMPACT_CATALOG_LINES,
++  COMPACT_LEAD_TOOL_DESCRIPTION,
++  COMPACT_POOL_TOOL_DESCRIPTION,
++  compactWireCall,
++  createCompactControlSchema,
++  gateCompactControlTools,
++} from './compact-control.js';
+ import type { ParameterSchema } from './action-parameters.js';
+ import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
+ import type { ProjectActionsDependencies } from '../openchamber-control/project-actions.js';
+@@ -133,7 +140,7 @@ interface ToolEntryOptions {
+   parameters: Record<string, ParameterSchema>;
+   codeMode: boolean;
+   answers?: { waitsWhen: string; closedInChatNote: string; connectionLostNote: string } | null;
+-  secretRun?: boolean; shareFields?: readonly string[] | null;
++  secretRun?: boolean; shareFields?: readonly string[] | null; compact?: boolean;
+ }
+ 
+ export interface ResultFields {
+@@ -313,10 +320,7 @@ const NESTED_PARAMETER_SCHEMAS = {
+   share: SHARE_TOOL_PARAMETER,
+   inputs: SECRET_PARAMETER_PROPERTIES.inputs,
+ };
+-const USAGE_PARAMETER_PROPERTIES = {
+-  target: ALL_PARAMETER_PROPERTIES.target,
+-  providerId: { type: 'string', description: 'One provider, such as claude or codex, from an earlier read; omit for every configured provider' },
+-};
++const COMPACT_SCHEMA = createCompactControlSchema(ALL_PARAMETER_PROPERTIES, CONTROL_PARAMETER_PROPERTIES);
+ 
+ const TERMINAL_PARAMETER_PROPERTIES = {
+   directory: { type: 'string', description: "terminal.list: an absolute folder to list instead of this session's" },
+@@ -485,12 +489,13 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
+         }
+ `;
+ 
+-const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null }: ToolEntryOptions) => {
++const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null, compact = false }: ToolEntryOptions) => {
+   const normalizeBooleans = booleanNormalizationBlock(parameters);
+   const reviveDependsOn = dependsOnRevivalBlock(parameters);
+   const [definition] = definitions;
+   const actionSchema = definitions.length === 1 && definition ? singleActionSchema(definition) : multiActionSchema(definitions);
+   const secretRunNormalize = secretRun ? '        if (args.action === "run") args.action = "secret.run"\n' : '';
++  const compactSetup = compact ? `        const wire = compactWireCall(${JSON.stringify(name)}, args)\n` : '';
+   return String.raw`    tools.add({
+       name: ${JSON.stringify(name)},
+       description: ${JSON.stringify(description)},
+@@ -520,7 +525,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
+             if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
+           } catch {}
+         }
+-${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
++${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${normalizeBooleans}${compactSetup}        const actionTitles = ${JSON.stringify({ ...AGENT_TOOL_ACTION_TITLES, ...COMPACT_ACTION_TITLES })}
+         const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
+         const progress = (extra) => context.progress({
+           ${name}: {
+@@ -548,7 +553,8 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
+             message: badParameters ? "parameters must be an object." : "parameters.action conflicts with action. Put action beside parameters once.",
+             kind: "usage",
+           } })
+-        }
++        }${compact ? `
++        if (wire.error) return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: typeof args.action === "string" ? args.action : "unknown", error: { message: wire.error, kind: "usage" } })` : ''}
+         if (!endpoint || !token) {
+           return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: "OpenChamber managed tool connection is unavailable" } })
+         }
+@@ -564,13 +570,14 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
+             // session id goes over instead and OpenChamber resolves the
+             // directory on its own side. The signal fires when the session is
+             // aborted, so the OpenChamber side stops the action too.
+-            body: JSON.stringify({ input: args, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, tool: ${JSON.stringify(name)} }),
++            body: JSON.stringify({ input: ${compact ? 'wire.input' : 'args'}, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, tool: ${compact ? 'wire.tool' : JSON.stringify(name)} }),
+             signal: ${answers ? 'waitSignal' : 'context.signal'},${answers ? ANSWER_FETCH_TIMEOUT : ''}
+           })
+-          const content = (await response.text()).trim()
++          let content = (await response.text()).trim()
+           let result = null
+           try { result = JSON.parse(content) } catch {}
+-          const valid = result?.schemaVersion === ${TOOL_SCHEMA_VERSION} && typeof result?.ok === "boolean" && typeof result?.action === "string"
++          const valid = result?.schemaVersion === ${TOOL_SCHEMA_VERSION} && typeof result?.ok === "boolean" && typeof result?.action === "string"${compact ? `
++          if (valid && wire.remapAction && result.action !== args.action) { result.action = args.action; content = JSON.stringify(result) }` : ''}
+           await progress({ ok: valid && result.ok === true })
+           ${name === 'openchamber' ? 'if (valid) refusedInScript(result)\n          ' : ''}if (valid) return { content, metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: result.ok === true${answers ? ANSWER_METADATA : ''} } } }
+           return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: response.status === 401 ? "OpenChamber did not accept this tool's credentials. Try again; if it repeats, tell the user that restarting OpenChamber usually fixes it." : "OpenChamber returned an invalid response", kind: "runtime", status: response.status } })
+@@ -598,12 +605,15 @@ export const CODE_MODE_CATALOG_LINES = {
+   openchamber_usage: 'Provider usage limits and reset times. Read it when the user asks about limits or usage, or when picking a model for work depends on them; never poll',
+   openchamber_terminal: "OpenChamber's terminal panel, read-only: list a folder's terminals and read what one printed. Read it when the answer is in a terminal the user is looking at",
+   openchamber_actions: "The project's actions, the commands the user saved to run the app: list them, run one, read its output, stop your own run",
++  ...COMPACT_CATALOG_LINES,
+ };
+ 
+ export const OPENCODE_TOOLS_REPLACED_BY_CONTROL = ['opencode_worktree_create', 'opencode_models'];
+ 
+ export const buildAgentToolEntries = ({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }: Required<PluginOptions>) => ({
+-  control: includeControl ? createToolEntry({ name: 'openchamber', description: CONTROL_TOOL_DESCRIPTION, definitions: OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, parameters: CONTROL_PARAMETER_PROPERTIES, codeMode: true })
++  control: includeControl ? createToolEntry({ name: 'openchamber', description: CONTROL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.control.definitions, parameters: COMPACT_SCHEMA.control.parameters, codeMode: true, compact: true })
++    + createToolEntry({ name: 'openchamber_lead', description: COMPACT_LEAD_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.lead.definitions, parameters: COMPACT_SCHEMA.lead.parameters, codeMode: true, compact: true })
++    + createToolEntry({ name: 'openchamber_pool', description: COMPACT_POOL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.pool.definitions, parameters: COMPACT_SCHEMA.pool.parameters, codeMode: true, compact: true })
+     + createToolEntry({ name: REPORT_TOOL, description: REPORT_TOOL_DESCRIPTION, definitions: OPENCHAMBER_REPORT_ACTION_DEFINITIONS, parameters: REPORT_PARAMETER_PROPERTIES, codeMode: false }) : '',
+   schedule: includeSchedule ? createToolEntry({ name: 'openchamber_schedule', description: SCHEDULE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_SCHEDULE_ACTION_DEFINITIONS, parameters: SCHEDULE_PARAMETER_PROPERTIES, codeMode: true }) : '',
+   web: includeWeb ? createToolEntry({ name: 'openchamber_web', description: WEB_TOOL_DESCRIPTION, definitions: OPENCHAMBER_WEB_ACTION_DEFINITIONS, parameters: WEB_PARAMETER_PROPERTIES, codeMode: true }) : '',
+@@ -628,7 +638,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
+     secretRun: true,
+   }) : '',
+   image: includeImage ? createToolEntry({ name: 'openchamber_image', description: IMAGE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_IMAGE_ACTION_DEFINITIONS, parameters: IMAGE_PARAMETER_PROPERTIES, codeMode: false }) : '',
+-  usage: includeUsage ? createToolEntry({ name: 'openchamber_usage', description: USAGE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_USAGE_ACTION_DEFINITIONS, parameters: USAGE_PARAMETER_PROPERTIES, codeMode: true }) : '',
++  usage: includeUsage ? createToolEntry({ name: 'openchamber_usage', description: USAGE_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.usage.definitions, parameters: COMPACT_SCHEMA.usage.parameters, codeMode: true, compact: true }) : '',
+   terminal: includeTerminal ? createToolEntry({ name: 'openchamber_terminal', description: TERMINAL_TOOL_DESCRIPTION, definitions: OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS, parameters: TERMINAL_PARAMETER_PROPERTIES, codeMode: true }) : '',
+   actions: includeActions ? createToolEntry({ name: 'openchamber_actions', description: ACTIONS_TOOL_DESCRIPTION, definitions: OPENCHAMBER_PROJECT_ACTIONS_ACTION_DEFINITIONS, parameters: ACTIONS_PARAMETER_PROPERTIES, codeMode: true }) : '',
+   workflow: includeWorkflow
+@@ -640,7 +650,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
+ const createPluginSource = (options: Required<PluginOptions>) => {
+   const { includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeSecret, includeUsage, includeTerminal, includeActions } = options;
+   const entries = [];
+-  const included = { openchamber: includeControl, openchamber_schedule: includeSchedule, openchamber_web: includeWeb, openchamber_memory: includeMemory, openchamber_knowledge: includeKnowledge, openchamber_notify: includeNotify, openchamber_usage: includeUsage, openchamber_terminal: includeTerminal, openchamber_actions: includeActions };
++  const included = { openchamber: includeControl, openchamber_lead: includeControl, openchamber_pool: includeControl, openchamber_schedule: includeSchedule, openchamber_web: includeWeb, openchamber_memory: includeMemory, openchamber_knowledge: includeKnowledge, openchamber_notify: includeNotify, openchamber_usage: includeUsage, openchamber_terminal: includeTerminal, openchamber_actions: includeActions };
+   for (const [name, description] of Object.entries(CODE_MODE_CATALOG_LINES)
+     .filter((entry): entry is [keyof typeof included, string] => Object.hasOwn(included, entry[0]))) {
+     if (included[name]) entries.push(`    tools.namespace(${JSON.stringify({ name, description })})
+@@ -654,11 +664,15 @@ const createPluginSource = (options: Required<PluginOptions>) => {
+     if (entry) entries.push(entry);
+   }
+ 
++  const compactHelpers = includeControl || includeUsage ? `const compactWireCall = ${compactWireCall.toString()}
++${includeControl ? `const gateCompactControlTools = ${gateCompactControlTools.toString()}
++` : ''}
++` : '';
+   const secretRunHelpers = includeSecret ? `const secretRunCommand = ${secretRunCommand.toString()}
+ const secretRunCommandLine = ${secretRunCommandLine.toString()}
+ 
+ ` : '';
+-  return `${secretRunHelpers}${FETCH_WHEN_SERVER_ANSWERS}const resolveConnection = () => {
++  return `${secretRunHelpers}${compactHelpers}${FETCH_WHEN_SERVER_ANSWERS}const resolveConnection = () => {
+   const url = process.env.OPENCHAMBER_AGENT_TOOL_URL
+   const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
+   return url && token ? { url, token } : null
+@@ -716,13 +730,16 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
+       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
+         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
+     }` : ''}${includeKnowledge ? `
+-    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
++    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK + `
++    await ctx.session.hook("context", async (draft) => { await gateCompactControlTools(draft, ctx) })` : ''}
+   },
+ }
+ `;
+ };
+ 
+-export const AGENT_TOOL_DYNAMIC_HELPERS = `${FETCH_WHEN_SERVER_ANSWERS}${PLAN_SAVE_NOTE_HELPER}const secretRunCommand = ${secretRunCommand.toString()}
++export const AGENT_TOOL_DYNAMIC_HELPERS = `${FETCH_WHEN_SERVER_ANSWERS}${PLAN_SAVE_NOTE_HELPER}const compactWireCall = ${compactWireCall.toString()}
++const gateCompactControlTools = ${gateCompactControlTools.toString()}
++const secretRunCommand = ${secretRunCommand.toString()}
+ const secretRunCommandLine = ${secretRunCommandLine.toString()}
+ const pagesWaitingForChat = new Map()
+ const isAgentPrompt = ${isAgentPrompt.toString()}
+diff --git a/packages/web/server/lib/openchamber-control/service.ts b/packages/web/server/lib/openchamber-control/service.ts
+index 26feb4b..f52bfb2 100644
+--- a/packages/web/server/lib/openchamber-control/service.ts
++++ b/packages/web/server/lib/openchamber-control/service.ts
+@@ -1033,7 +1033,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
+       }
+       if (action === 'projects.list') return { projects: await projects() };
+       if (action === 'models.list') return modelPreferences(await readSettingsFromDiskMigrated());
+-      if (action === 'models.search') return searchModels(input, contextDirectory);
++      if (action === 'models.search') return { ...(await searchModels(input, contextDirectory)), preferences: modelPreferences(await readSettingsFromDiskMigrated()) };
+       if (action === 'schedule.status') return scheduledTaskService.status();
+       if (action.startsWith('schedule.')) {
+         const taskID = asNonEmptyString(input.taskId);
+diff --git a/packages/web/server/lib/pools/queue.ts b/packages/web/server/lib/pools/queue.ts
+index 191316f..2b816a8 100644
+--- a/packages/web/server/lib/pools/queue.ts
++++ b/packages/web/server/lib/pools/queue.ts
+@@ -131,7 +131,7 @@ function finish(pool: Pool) {
+   else return;
+   const summaries = pool.tasks.map(t => `${t.key}: ${t.summary ?? t.state}`).join('\n');
+   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'result',
+-    text: `Pool ${pool.poolId} ${pool.state}. Read pool.result for evidence.\n${summaries.slice(-12000)}` });
++    text: `Pool ${pool.poolId} ${pool.state}. Read pool.status for evidence.\n${summaries.slice(-12000)}` });
+ }
+ 
+ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>) {
+@@ -147,7 +147,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
+     `Task ${item.key}: ${item.brief}`, `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
+     `Owner answer: ${item.answer ?? ''}`, `Inputs: ${JSON.stringify(dependencies).slice(-32000)}`,
+     `Shared facts: ${JSON.stringify(recent)}`,
+-    `During this task use openchamber pool.knowledge with poolId "${pool.poolId}" and pool:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. No wake is sent.`,
++    `During this task use openchamber_pool pool.knowledge with poolId "${pool.poolId}" and pool:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. No wake is sent.`,
+   ].join('\n');
+ }
+ 
+@@ -208,7 +208,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string) {
+     item.state = 'blocked';
+     item.question = failure.slice(0, 8000);
+     pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: item.key,
+-      text: `Pool ${pool.poolId}, task ${item.key}: ${item.question}\nUse pool.answer with poolId and pool:{key,answer}.` });
++      text: `Pool ${pool.poolId}, task ${item.key}: ${item.question}\nUse openchamber_pool pool.answer with poolId and pool:{key,answer}.` });
+   } else {
+     item.state = 'done';
+     finish(pool);

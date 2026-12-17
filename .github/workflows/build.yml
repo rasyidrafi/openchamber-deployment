@@ -1,0 +1,86 @@
+name: Build and release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (vX.Y.Z-oc.N)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Resolve release tag
+        id: release
+        env:
+          REQUESTED_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REQUESTED_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-oc\.([0-9]+)$ ]]; then
+            echo "Tag must look like v2.10.2-oc.1, got $REQUESTED_TAG" >&2
+            exit 1
+          fi
+          echo "tag=$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}+oc.${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+      - name: Test deployment scripts
+        run: tests/deployment.sh
+
+      - name: Prepare patched sources
+        run: scripts/prepare-upstream
+
+      - name: Build release web package
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: scripts/build-release
+
+      - name: Test patched server
+        working-directory: .upstream/packages/web
+        run: ./node_modules/.bin/vitest run server/lib/agent-tool/compact-control.test.js server/lib/agent-tool/runtime.test.js
+
+      - name: Verify the tarball installs and reports its version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/openchamber-install"
+          npm install -g --prefix "$prefix" --no-audit --no-fund ./release/openchamber-web.tgz
+          installed=$("$prefix/bin/openchamber" --version)
+          test "$installed" = "$VERSION"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: OpenChamber ${{ steps.release.outputs.tag }}
+          body: |
+            Patched `@openchamber/web` ${{ steps.release.outputs.version }} built from the pinned upstream OpenChamber submodule and `patches/`.
+
+            Install with GitHub CLI:
+            `gh release download ${{ steps.release.outputs.tag }} --repo ${{ github.repository }} --pattern openchamber-web.tgz`
+            or run `install.sh` from this release.
+          files: |
+            release/openchamber-web.tgz
+            release/SHA256SUMS
+            install.sh

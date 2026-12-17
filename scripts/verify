@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lock.sh
+
+tests/deployment.sh
+scripts/prepare-upstream
+upstream="$PWD/.upstream"
+base=$(node -p "require('$upstream/.openchamber-source.json').upstreamVersion")
+
+if [[ "${OPENCHAMBER_VERIFY_FAST:-}" == 1 ]]; then
+  echo 'Prepared patched sources only (OPENCHAMBER_VERIFY_FAST=1).'
+  exit 0
+fi
+
+RELEASE_VERSION="$base+oc.0" scripts/build-release
+(
+  cd "$upstream/packages/web"
+  ./node_modules/.bin/vitest run server/lib/agent-tool/compact-control.test.js server/lib/agent-tool/runtime.test.js
+)
+prefix=$(mktemp -d)
+trap 'rm -rf "$prefix"' EXIT
+npm install -g --prefix "$prefix" --no-audit --no-fund ./release/openchamber-web.tgz >/dev/null
+installed=$("$prefix/bin/openchamber" --version)
+[[ $installed == "$base+oc.0" ]] || { echo "Installed version $installed did not match $base+oc.0" >&2; exit 1; }
+echo "Verified patched sources, tests and installable tarball ($installed)."

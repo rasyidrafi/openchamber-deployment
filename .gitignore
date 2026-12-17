@@ -1,0 +1,5 @@
+.upstream/
+.upstream-prepare.*/
+release/
+node_modules/
+openchamber-web.tgz

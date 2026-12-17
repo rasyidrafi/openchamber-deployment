@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lock.sh
+
+upstream="$PWD/.upstream"
+if [[ ! -f "$upstream/.openchamber-source.json" ]]; then
+  echo 'Run scripts/prepare-upstream first.' >&2
+  exit 1
+fi
+version=${RELEASE_VERSION:-}
+if [[ -z $version ]]; then
+  echo 'Set RELEASE_VERSION, for example 2.10.2+oc.1.' >&2
+  exit 2
+fi
+base=$(node -p "require('$upstream/.openchamber-source.json').upstreamVersion")
+if [[ ! $version =~ ^${base//./\\.}\+oc\.[0-9]+$ ]]; then
+  echo "RELEASE_VERSION $version must be $base+oc.<number> for upstream $base." >&2
+  exit 2
+fi
+
+if [[ "${OPENCHAMBER_SKIP_INSTALL:-}" != 1 ]]; then
+  (cd "$upstream" && ELECTRON_SKIP_BINARY_DOWNLOAD=1 bun install --frozen-lockfile)
+fi
+
+# Only the web package carries the deployment version. @openchamber/sdk keeps
+# the upstream version so the tarball's rewritten dependency resolves on npm.
+node -e "const fs=require('fs');const p=process.argv[1];const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[2];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" \
+  "$upstream/packages/web/package.json" "$version"
+
+(cd "$upstream" && bun run build:web)
+rm -f "$upstream"/packages/web/openchamber-web-*.tgz
+(cd "$upstream/packages/web" && bun pm pack)
+tarball=$(find "$upstream/packages/web" -maxdepth 1 -name 'openchamber-web-*.tgz' -print -quit)
+if [[ -z "$tarball" || ! -s "$tarball" ]]; then
+  echo 'bun pm pack did not produce a tarball.' >&2
+  exit 1
+fi
+
+mkdir -p release
+rm -f release/openchamber-web.tgz release/SHA256SUMS
+mv "$tarball" release/openchamber-web.tgz
+(cd release && sha256sum openchamber-web.tgz > SHA256SUMS)
+echo "Built release/openchamber-web.tgz ($version)"
