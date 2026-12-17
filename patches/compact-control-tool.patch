@@ -59,9 +59,16 @@ index 80a22d0..05ac387 100644
    ['openchamber_web', 'OpenChamber Web'],
    ['openchamber_memory', 'OpenChamber Memory'],
 diff --git a/packages/web/server/lib/agent-tool/external-plugin-fragment.ts b/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
-index e869848..5562291 100644
+index e869848..0242e76 100644
 --- a/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
 +++ b/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
+@@ -1,5 +1,5 @@
+ import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
+-import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
++import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+ import {
+   AGENT_TOOL_DYNAMIC_HELPERS,
+   CODE_MODE_CATALOG_LINES,
 @@ -25,7 +25,7 @@ const OPENCODE_TOOLS_REPLACED_BY_IMAGE = ['experimental_image_generate', 'genera
  
  export const createDynamicAgentToolPluginFragment = () => {
@@ -71,8 +78,20 @@ index e869848..5562291 100644
      return `      if (enabled.${flag}) tools.namespace(${JSON.stringify({ name, description })})`;
    });
  
-@@ -106,6 +106,9 @@ ${allEntries.image}      }`,
-         if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
+@@ -96,16 +96,18 @@ ${allEntries.image}      }`,
+       if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
+     })
+     await ctx.session.hook("context", async (draft) => {
+-      const gated = ${JSON.stringify([WORKFLOW_ANSWER_TOOL, REPORT_TOOL])}.filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
++      const gated = ${JSON.stringify([WORKFLOW_ANSWER_TOOL])}.filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
+       if (gated.length === 0) return
+       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
+       const permissions = session?.permissions ?? session?.data?.permissions
+-      const subagent = Boolean(session?.parentID ?? session?.data?.parentID)
+       for (const name of gated) {
+         const allowed = Array.isArray(permissions) && permissions.some((rule) => rule?.action === name && rule?.effect === "allow")
+-        if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
++        if (!allowed) delete draft.tools[name]
        }
      })
 +    await ctx.session.hook("context", async (draft) => {
@@ -81,8 +100,64 @@ index e869848..5562291 100644
      await ctx.session.hook("prompt", (event) => {
        if (!resolveConnection()) return
        if (isAgentPrompt(event.metadata)) return
+diff --git a/packages/web/server/lib/agent-tool/gated-tools.ts b/packages/web/server/lib/agent-tool/gated-tools.ts
+index 0c4d777..8a3469a 100644
+--- a/packages/web/server/lib/agent-tool/gated-tools.ts
++++ b/packages/web/server/lib/agent-tool/gated-tools.ts
+@@ -1,8 +1,4 @@
+-import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+-import {
+-  REPORT_MAX_MINUTES,
+-  REPORT_STATES,
+-} from '../dispatch-results/report.js';
++import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+ 
+ export const WORKFLOW_ANSWER_PARAMETER_PROPERTIES = {
+   answer: { type: 'object', description: 'Your answer, the JSON value matching the schema in your prompt. When that schema is not an object, pass { "value": <your value> }' },
+@@ -10,38 +6,6 @@ export const WORKFLOW_ANSWER_PARAMETER_PROPERTIES = {
+ 
+ export const WORKFLOW_ANSWER_TOOL_DESCRIPTION = 'Hand over your answer when your prompt asks for one matching a JSON Schema. It is checked on the spot: a mismatch says what to fix, so call again until it is accepted, then end your turn.';
+ 
+-export const REPORT_PARAMETER_PROPERTIES = {
+-  state: { type: 'string', enum: [...REPORT_STATES], description: 'done: the work is finished. waiting: something you started will wake this session. needs-decision: you cannot go on without an answer. failed: something stopped you' },
+-  summary: { type: 'string', description: 'For the agent that runs this session: brief and to the point, the result or where things stand, in plain words' },
+-  waitingFor: { type: 'string', description: 'waiting: short phrase for what will wake this session, such as the background command or subagent you started' },
+-  waitingOn: { type: 'array', items: { type: 'string' }, description: 'waiting: the ids of what will wake this session: a background shell (sh_…), a subagent or session (ses_…), a wait or a workflow run. Left out, the wait is bound to everything this session runs now. You are woken when one of them ends or is gone' },
+-  minutes: { type: 'integer', minimum: 1, maximum: REPORT_MAX_MINUTES, description: 'waiting: how long that should take' },
+-  question: { type: 'string', description: 'needs-decision: the decision you need, in plain text' },
+-};
+-
+-export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the last call of every turn. The owner may defer routine results. Decisions and failures go through immediately. A mismatch says what to fix, so call again until accepted, then end your turn.';
+-
+-export const FETCH_WHEN_SERVER_ANSWERS = `const fetchWhenServerAnswers = async (endpoint, init) => {
+-  for (let attempt = 1; ; attempt += 1) {
+-    try {
+-      return await fetch(endpoint, init)
+-    } catch (error) {
+-      if (init.signal?.aborted || attempt >= 120) throw error
+-      await new Promise((resolve) => setTimeout(resolve, 500))
+-    }
+-  }
+-}
+-
+-`;
+-
+-export const REPORT_SUBAGENT_HOOK = `
+-    await ctx.session.hook("context", async (draft) => {
+-      if (!draft.tools || !Object.hasOwn(draft.tools, ${JSON.stringify(REPORT_TOOL)})) return
+-      const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
+-      if (session?.parentID ?? session?.data?.parentID) delete draft.tools[${JSON.stringify(REPORT_TOOL)}]
+-    })`;
+-
+-export const managedPermissionRules = ({ includeControl = false, includeWorkflow = false }: { includeControl?: boolean | undefined; includeWorkflow?: boolean | undefined } = {}) => [
+-  ...(includeWorkflow ? [WORKFLOW_ANSWER_TOOL] : []),
+-  ...(includeControl ? [REPORT_TOOL] : []),
+-].map((action) => ({ action, resource: '*', effect: 'deny' }));
++export const managedPermissionRules = ({ includeWorkflow = false }: { includeControl?: boolean | undefined; includeWorkflow?: boolean | undefined } = {}) => (
++  includeWorkflow ? [{ action: WORKFLOW_ANSWER_TOOL, resource: '*', effect: 'deny' }] : []
++);
 diff --git a/packages/web/server/lib/agent-tool/runtime.test.js b/packages/web/server/lib/agent-tool/runtime.test.js
-index 54c3cb0..304f68e 100644
+index 54c3cb0..f4f8acc 100644
 --- a/packages/web/server/lib/agent-tool/runtime.test.js
 +++ b/packages/web/server/lib/agent-tool/runtime.test.js
 @@ -12,7 +12,7 @@ import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
@@ -136,30 +211,105 @@ index 54c3cb0..304f68e 100644
      // A pull request is waited on through wait.start; pr.watch stays off the agent's list.
      expect(controlActions).toContain('wait.start');
      expect(controlActions).not.toContain('pr.watch');
-@@ -794,7 +803,7 @@ describe('managed agent tool runtime', () => {
+@@ -615,70 +624,16 @@ describe('managed agent tool runtime', () => {
+     expect(off.openchamber_workflow_answer).toBeUndefined();
+   });
+ 
+-  it('declares the report tool with the control tool, direct, and the managed config denies it outside sessions another agent runs', async () => {
++  it('does not declare the report tool and only gates the workflow answer tool', async () => {
+     const { runtime, dataDir } = await createRuntime();
+     await prepareManagedEnv(runtime, { includeControl: true });
+-    const { openchamber_report: report } = await loadTools(dataDir, 'report-tool');
+-    expect(report.options).toEqual({ codemode: false });
+-    const parameters = report.input.properties.parameters.properties;
+-    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question']);
+-    expect(parameters.state.enum).toEqual(['done', 'waiting', 'needs-decision', 'failed']);
++    const tools = await loadTools(dataDir, 'report-tool');
++    expect(tools.openchamber_report).toBeUndefined();
+     expect(managedPermissionRules({ includeControl: true, includeWorkflow: true })).toEqual([
+       { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },
+-      { action: 'openchamber_report', resource: '*', effect: 'deny' },
+     ]);
+     expect(managedPermissionRules({ includeWorkflow: true })).toEqual([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' }]);
+-
+-    // A subagent inherits the allow rule from its parent but reports to that
+-    // parent, so the plugin takes the tool out of its requests.
+-    const allow = [{ action: 'openchamber_report', resource: '*', effect: 'allow' }];
+-    const sessions = { ses_child: { permissions: allow }, ses_sub: { data: { parentID: 'ses_child', permissions: allow } } };
+-    const hooks = {};
+-    await loadTools(dataDir, 'report-tool-gate', hooks, [], [], { session: { get: async ({ sessionID }) => sessions[sessionID] } });
+-    const sees = async (sessionID) => {
+-      const draft = { sessionID, agent: 'build', messages: [], tools: { openchamber: {}, openchamber_report: {} } };
+-      await hooks.context(draft);
+-      return Object.hasOwn(draft.tools, 'openchamber_report');
+-    };
+-    expect([await sees('ses_child'), await sees('ses_sub')]).toEqual([true, false]);
+-
+-    await prepareManagedEnv(runtime, { includeControl: false, includeWeb: true });
+-    expect((await loadTools(dataDir, 'report-tool-off')).openchamber_report).toBeUndefined();
+-  });
+-
+-  it('keeps sending a report until the server takes it, as when OpenCode wakes a session before the server listens', async () => {
+-    const { runtime, dataDir } = await createRuntime();
+-    const prepared = await prepareManagedEnv(runtime, { includeControl: true });
+-    const tools = await loadTools(dataDir, 'report-retry');
+-    const originalFetch = globalThis.fetch;
+-    const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
+-    const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+-    process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
+-    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
+-    let refused = 2;
+-    const attempts = [];
+-    globalThis.fetch = async (_endpoint, init) => {
+-      attempts.push(JSON.parse(init.body).tool);
+-      if (refused > 0) {
+-        refused -= 1;
+-        throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+-      }
+-      return new Response(JSON.stringify({ schemaVersion: 1, ok: true, action: 'report.send', data: { accepted: true } }));
+-    };
+-    const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', signal: new AbortController().signal, progress: async () => {} };
+-    try {
+-      const reported = await tools.openchamber_report.execute({ action: 'report.send', parameters: { state: 'done', summary: 'Built' } }, context);
+-      expect(reported.metadata.openchamber.ok).toBe(true);
+-      expect(attempts).toEqual(['openchamber_report', 'openchamber_report', 'openchamber_report']);
+-      // Other tools are not repeated: an action that may have run must not run twice.
+-      refused = 1;
+-      const listed = await tools.openchamber.execute({ action: 'session.list', parameters: {} }, context);
+-      expect(JSON.parse(listed.content)).toMatchObject({ ok: false, error: { message: 'fetch failed' } });
+-    } finally {
+-      globalThis.fetch = originalFetch;
+-      process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
+-      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
+-    }
++    expect(managedPermissionRules({ includeControl: true })).toEqual([]);
+   });
+ 
+   it('runs the one action of a single-action tool, reviving a call stuffed into the action as JSON', async () => {
+@@ -794,7 +749,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: true });
      const tool = await loadTools(dataDir, 'memory');
  
 -    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_memory']);
-+    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_memory']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_memory']);
      expect(Object.keys(tool.openchamber_memory.input.properties.parameters.properties).sort())
        .toEqual(['body', 'memoryId', 'scope', 'title', 'type']);
      // Memory inputs must not leak into the control tool's schema, which the
-@@ -807,7 +816,7 @@ describe('managed agent tool runtime', () => {
+@@ -807,7 +762,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false });
      const tool = await loadTools(dataDir, 'nomemory');
  
 -    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report']);
-+    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool']);
    });
  
    it('injects the plugin when memory is the only tool left on', async () => {
-@@ -823,14 +832,14 @@ describe('managed agent tool runtime', () => {
+@@ -823,14 +778,14 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeNotify: true });
      const tool = await loadTools(dataDir, 'notify');
  
 -    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_notify']);
-+    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_notify']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_notify']);
      expect(Object.keys(tool.openchamber_notify.input.properties.parameters.properties).sort())
        .toEqual(['body', 'showWhenFocused', 'title']);
      expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('showWhenFocused');
@@ -167,20 +317,20 @@ index 54c3cb0..304f68e 100644
      const { runtime: plain, dataDir: plainDir } = await createRuntime();
      await prepareManagedEnv(plain, { includeControl: true, includeWeb: false, includeMemory: false });
 -    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_report']);
-+    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report']);
++    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool']);
    });
  
    it('exposes image generation as its own tool only when switched on, never behind Code Mode', async () => {
-@@ -838,7 +847,7 @@ describe('managed agent tool runtime', () => {
+@@ -838,7 +793,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeImage: true });
      const tool = await loadTools(dataDir, 'image');
  
 -    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_image']);
-+    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_image']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_image']);
      expect(Object.keys(tool.openchamber_image.input.properties.parameters.properties).sort())
        .toEqual(['aspect', 'count', 'images', 'path', 'prompt', 'resolution']);
      expect(tool.openchamber_image.options).toEqual({ codemode: false });
-@@ -852,7 +861,7 @@ describe('managed agent tool runtime', () => {
+@@ -852,7 +807,7 @@ describe('managed agent tool runtime', () => {
      const tool = await loadTools(dataDir, 'usage', {}, [], namespaces);
  
      expect(Object.keys(tool)).toEqual(['openchamber_usage']);
@@ -189,25 +339,36 @@ index 54c3cb0..304f68e 100644
      expect(tool.openchamber_usage.options).toEqual({ codemode: true });
      // Its catalog line names when to read it, so agents do not check limits before every task.
      expect(namespaces).toEqual([expect.objectContaining({ name: 'openchamber_usage', description: expect.stringContaining('when the user asks about limits') })]);
-@@ -994,7 +1003,7 @@ describe('managed agent tool runtime', () => {
+@@ -994,7 +949,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
      const tool = await loadTools(dataDir, 'render');
  
 -    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_render']);
-+    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_render']);
++    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_render']);
      expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'title', 'ui']);
      expect(tool.openchamber_render.input.properties.parameters.properties.answerLater.type).toBe('boolean');
      // It names the clients that cannot answer such a page, and where the question must be.
-@@ -1279,7 +1288,7 @@ describe('managed agent tool runtime', () => {
+@@ -1008,8 +963,8 @@ describe('managed agent tool runtime', () => {
+     expect(later).toContain('not with a script');
+     const awaitDescription = tool.openchamber_render.input.properties.parameters.properties.awaitAnswer.description;
+     expect(awaitDescription).toContain('In an ownWork session, awaitAnswer and answerLater are refused.');
+-    expect(awaitDescription).toContain('Ask your parent agent in plain text in a needs-decision report');
+-    expect(awaitDescription).toContain('With result delivery active, the report can wake the parent');
++    expect(awaitDescription).toContain('Ask your parent agent in plain text in your answer and end your turn');
++    expect(awaitDescription).toContain('with result delivery active, your answer can wake the parent');
+     expect(awaitDescription).not.toMatch(/nobody answers/i);
+     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('html');
+     // How to write the page rides on its input, which no client cuts short.
+@@ -1279,7 +1234,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: false, includeMemory: false });
      const tools = await loadTools(dataDir, 'schedule');
  
 -    expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_report', 'openchamber_schedule']);
-+    expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_report', 'openchamber_schedule']);
++    expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_schedule']);
      const scheduleActions = tools.openchamber_schedule.input.properties.action.enum;
      expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle']);
      expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
-@@ -1334,8 +1343,10 @@ describe('managed agent tool runtime', () => {
+@@ -1334,10 +1289,11 @@ describe('managed agent tool runtime', () => {
        'openchamber',
        'openchamber_image',
        'openchamber_knowledge',
@@ -216,13 +377,17 @@ index 54c3cb0..304f68e 100644
        'openchamber_notify',
 +      'openchamber_pool',
        'openchamber_render',
-       'openchamber_report',
+-      'openchamber_report',
        'openchamber_schedule',
-@@ -1535,10 +1546,12 @@ describe('managed agent tool runtime', () => {
+       'openchamber_usage',
+       'openchamber_web',
+@@ -1534,14 +1490,15 @@ describe('managed agent tool runtime', () => {
+     const { runtime, dataDir } = await createRuntime();
      await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
      const namespaces = [];
-     const { openchamber_render: render, openchamber_report: report, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
+-    const { openchamber_render: render, openchamber_report: report, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
 -    const names = ['openchamber', 'openchamber_knowledge', 'openchamber_memory', 'openchamber_notify', 'openchamber_schedule', 'openchamber_web'];
++    const { openchamber_render: render, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
 +    const names = ['openchamber', 'openchamber_knowledge', 'openchamber_lead', 'openchamber_memory', 'openchamber_notify', 'openchamber_pool', 'openchamber_schedule', 'openchamber_web'];
      expect(Object.keys(behindExecute).sort()).toEqual(names);
 -    for (const tool of Object.values(behindExecute)) {
@@ -233,8 +398,11 @@ index 54c3cb0..304f68e 100644
 +        : { codemode: true });
      }
      expect(render.options).toEqual({ codemode: false });
-     expect(report.options).toEqual({ codemode: false });
-@@ -1551,7 +1564,7 @@ describe('managed agent tool runtime', () => {
+-    expect(report.options).toEqual({ codemode: false });
+     // Names stay as they are; each tool gets a namespace of its own name, so
+     // its catalog row says what it is even when the catalog lists none of it.
+     expect(namespaces.map((namespace) => namespace.name).sort()).toEqual(names);
+@@ -1551,7 +1508,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
      const fewer = [];
      await loadTools(dataDir, 'fewer', {}, [], fewer);
@@ -244,7 +412,7 @@ index 54c3cb0..304f68e 100644
  
    it('refuses to inject a plugin with no tools in it', async () => {
 diff --git a/packages/web/server/lib/agent-tool/runtime.ts b/packages/web/server/lib/agent-tool/runtime.ts
-index 4c75d9c..7ee327e 100644
+index 4c75d9c..9ff13fe 100644
 --- a/packages/web/server/lib/agent-tool/runtime.ts
 +++ b/packages/web/server/lib/agent-tool/runtime.ts
 @@ -4,7 +4,6 @@ import path from 'node:path';
@@ -263,7 +431,21 @@ index 4c75d9c..7ee327e 100644
    OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS,
    OPENCHAMBER_PROJECT_ACTIONS_ACTION_DEFINITIONS,
    OPENCHAMBER_PROJECT_ACTIONS_ACTIONS,
-@@ -55,6 +53,15 @@ import { keepResponseAlive } from './keep-alive.js';
+@@ -23,12 +21,10 @@ import {
+   OPENCHAMBER_WORKFLOW_ACTION_DEFINITIONS,
+   OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS,
+   WORKFLOW_ANSWER_TOOL,
+-  OPENCHAMBER_REPORT_ACTION_DEFINITIONS,
+-  REPORT_TOOL,
+   CONTROL_ONLY_PARAMETER_PROPERTIES,
+ } from '../openchamber-control/actions.js';
+ import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
+-import { FETCH_WHEN_SERVER_ANSWERS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
++import { WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+ import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
+ import {
+   isAgentPrompt,
+@@ -55,6 +51,15 @@ import { keepResponseAlive } from './keep-alive.js';
  import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
  import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
  import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError } from './action-parameters.js';
@@ -279,7 +461,7 @@ index 4c75d9c..7ee327e 100644
  import type { ParameterSchema } from './action-parameters.js';
  import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
  import type { ProjectActionsDependencies } from '../openchamber-control/project-actions.js';
-@@ -133,7 +140,7 @@ interface ToolEntryOptions {
+@@ -133,7 +138,7 @@ interface ToolEntryOptions {
    parameters: Record<string, ParameterSchema>;
    codeMode: boolean;
    answers?: { waitsWhen: string; closedInChatNote: string; connectionLostNote: string } | null;
@@ -288,7 +470,16 @@ index 4c75d9c..7ee327e 100644
  }
  
  export interface ResultFields {
-@@ -313,10 +320,7 @@ const NESTED_PARAMETER_SCHEMAS = {
+@@ -285,7 +290,7 @@ const RENDER_PAGE_HTML_DESCRIPTION = [
+ 
+ const RENDER_PAGE_AWAIT_DESCRIPTION = [
+   "Wait for the user to choose, fill in fields, or both, on the page. With ui, the form adds its own Send button; add a Button only when the choice is between actions, and any Button sends the whole form. With html, give it one button whose click calls openchamber.submit(data, summary): data is the JSON your next step needs, summary the choice in a few words of the user's language, shown under the page. submit works only from a click on a waiting page and returns a promise; disable the button once it resolves. The chat adds a note field under an html page, so the page needs no note field of its own: the user's note comes as the last line of summary and as data.note when data is an object or null, and the user can answer with the note alone, which returns data { note }.",
+-  "The call returns summary and data, or answered: false when the user declined or wrote in the chat instead; the note says which and what to do. In an ownWork session, awaitAnswer and answerLater are refused. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message.",
++  "The call returns summary and data, or answered: false when the user declined or wrote in the chat instead; the note says which and what to do. In an ownWork session, awaitAnswer and answerLater are refused. Ask your parent agent in plain text in your answer and end your turn; with result delivery active, your answer can wake the parent so it can reply with a follow-up message.",
+   "Reloaded, the page gets openchamber.answer set to its data, to show the choice. Base classes: .oc-options (a grid), .oc-option on a <button> (aria-pressed=\"true\" when chosen), .oc-button (the send button; data-variant=\"outline\" for a secondary action, \"destructive\" for a dangerous one).",
+ ].join(' ');
+ 
+@@ -313,10 +318,7 @@ const NESTED_PARAMETER_SCHEMAS = {
    share: SHARE_TOOL_PARAMETER,
    inputs: SECRET_PARAMETER_PROPERTIES.inputs,
  };
@@ -300,7 +491,7 @@ index 4c75d9c..7ee327e 100644
  
  const TERMINAL_PARAMETER_PROPERTIES = {
    directory: { type: 'string', description: "terminal.list: an absolute folder to list instead of this session's" },
-@@ -485,16 +489,17 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
+@@ -485,16 +487,17 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
          }
  `;
  
@@ -320,7 +511,7 @@ index 4c75d9c..7ee327e 100644
        input: {
          type: "object",
          properties: {
-@@ -520,7 +525,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
+@@ -520,7 +523,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
              if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
            } catch {}
          }
@@ -329,7 +520,7 @@ index 4c75d9c..7ee327e 100644
          const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
          const progress = (extra) => context.progress({
            ${name}: {
-@@ -548,7 +553,8 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
+@@ -548,13 +551,14 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
              message: badParameters ? "parameters must be an object." : "parameters.action conflicts with action. Put action beside parameters once.",
              kind: "usage",
            } })
@@ -339,7 +530,14 @@ index 4c75d9c..7ee327e 100644
          if (!endpoint || !token) {
            return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: "OpenChamber managed tool connection is unavailable" } })
          }
-@@ -564,13 +570,14 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
+ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.waitsWhen) : ''}
+         try {
+-          const response = await ${name === REPORT_TOOL ? 'fetchWhenServerAnswers' : 'fetch'}(endpoint, {
++          const response = await fetch(endpoint, {
+             method: "POST",
+             headers: {
+               authorization: "Bearer " + token,
+@@ -564,13 +568,14 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
              // session id goes over instead and OpenChamber resolves the
              // directory on its own side. The signal fires when the session is
              // aborted, so the OpenChamber side stops the action too.
@@ -357,7 +555,7 @@ index 4c75d9c..7ee327e 100644
            await progress({ ok: valid && result.ok === true })
            ${name === 'openchamber' ? 'if (valid) refusedInScript(result)\n          ' : ''}if (valid) return { content, metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: result.ok === true${answers ? ANSWER_METADATA : ''} } } }
            return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: response.status === 401 ? "OpenChamber did not accept this tool's credentials. Try again; if it repeats, tell the user that restarting OpenChamber usually fixes it." : "OpenChamber returned an invalid response", kind: "runtime", status: response.status } })
-@@ -598,12 +605,15 @@ export const CODE_MODE_CATALOG_LINES = {
+@@ -598,13 +603,15 @@ export const CODE_MODE_CATALOG_LINES = {
    openchamber_usage: 'Provider usage limits and reset times. Read it when the user asks about limits or usage, or when picking a model for work depends on them; never poll',
    openchamber_terminal: "OpenChamber's terminal panel, read-only: list a folder's terminals and read what one printed. Read it when the answer is in a terminal the user is looking at",
    openchamber_actions: "The project's actions, the commands the user saved to run the app: list them, run one, read its output, stop your own run",
@@ -368,13 +566,14 @@ index 4c75d9c..7ee327e 100644
  
  export const buildAgentToolEntries = ({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }: Required<PluginOptions>) => ({
 -  control: includeControl ? createToolEntry({ name: 'openchamber', description: CONTROL_TOOL_DESCRIPTION, definitions: OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, parameters: CONTROL_PARAMETER_PROPERTIES, codeMode: true })
+-    + createToolEntry({ name: REPORT_TOOL, description: REPORT_TOOL_DESCRIPTION, definitions: OPENCHAMBER_REPORT_ACTION_DEFINITIONS, parameters: REPORT_PARAMETER_PROPERTIES, codeMode: false }) : '',
 +  control: includeControl ? createToolEntry({ name: 'openchamber', description: CONTROL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.control.definitions, parameters: COMPACT_SCHEMA.control.parameters, codeMode: true, compact: true })
 +    + createToolEntry({ name: 'openchamber_lead', description: COMPACT_LEAD_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.lead.definitions, parameters: COMPACT_SCHEMA.lead.parameters, codeMode: true, compact: true, permission: 'openchamber' })
-+    + createToolEntry({ name: 'openchamber_pool', description: COMPACT_POOL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.pool.definitions, parameters: COMPACT_SCHEMA.pool.parameters, codeMode: true, compact: true, permission: 'openchamber' })
-     + createToolEntry({ name: REPORT_TOOL, description: REPORT_TOOL_DESCRIPTION, definitions: OPENCHAMBER_REPORT_ACTION_DEFINITIONS, parameters: REPORT_PARAMETER_PROPERTIES, codeMode: false }) : '',
++    + createToolEntry({ name: 'openchamber_pool', description: COMPACT_POOL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.pool.definitions, parameters: COMPACT_SCHEMA.pool.parameters, codeMode: true, compact: true, permission: 'openchamber' }) : '',
    schedule: includeSchedule ? createToolEntry({ name: 'openchamber_schedule', description: SCHEDULE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_SCHEDULE_ACTION_DEFINITIONS, parameters: SCHEDULE_PARAMETER_PROPERTIES, codeMode: true }) : '',
    web: includeWeb ? createToolEntry({ name: 'openchamber_web', description: WEB_TOOL_DESCRIPTION, definitions: OPENCHAMBER_WEB_ACTION_DEFINITIONS, parameters: WEB_PARAMETER_PROPERTIES, codeMode: true }) : '',
-@@ -628,7 +638,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
+   memory: includeMemory ? createToolEntry({ name: 'openchamber_memory', description: MEMORY_TOOL_DESCRIPTION, definitions: OPENCHAMBER_MEMORY_ACTION_DEFINITIONS, parameters: MEMORY_PARAMETER_PROPERTIES, codeMode: true }) : '',
+@@ -628,7 +635,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
      secretRun: true,
    }) : '',
    image: includeImage ? createToolEntry({ name: 'openchamber_image', description: IMAGE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_IMAGE_ACTION_DEFINITIONS, parameters: IMAGE_PARAMETER_PROPERTIES, codeMode: false }) : '',
@@ -383,7 +582,7 @@ index 4c75d9c..7ee327e 100644
    terminal: includeTerminal ? createToolEntry({ name: 'openchamber_terminal', description: TERMINAL_TOOL_DESCRIPTION, definitions: OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS, parameters: TERMINAL_PARAMETER_PROPERTIES, codeMode: true }) : '',
    actions: includeActions ? createToolEntry({ name: 'openchamber_actions', description: ACTIONS_TOOL_DESCRIPTION, definitions: OPENCHAMBER_PROJECT_ACTIONS_ACTION_DEFINITIONS, parameters: ACTIONS_PARAMETER_PROPERTIES, codeMode: true }) : '',
    workflow: includeWorkflow
-@@ -640,7 +650,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
+@@ -640,7 +647,7 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
  const createPluginSource = (options: Required<PluginOptions>) => {
    const { includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeSecret, includeUsage, includeTerminal, includeActions } = options;
    const entries = [];
@@ -392,7 +591,7 @@ index 4c75d9c..7ee327e 100644
    for (const [name, description] of Object.entries(CODE_MODE_CATALOG_LINES)
      .filter((entry): entry is [keyof typeof included, string] => Object.hasOwn(included, entry[0]))) {
      if (included[name]) entries.push(`    tools.namespace(${JSON.stringify({ name, description })})
-@@ -654,11 +664,15 @@ const createPluginSource = (options: Required<PluginOptions>) => {
+@@ -654,11 +661,15 @@ const createPluginSource = (options: Required<PluginOptions>) => {
      if (entry) entries.push(entry);
    }
  
@@ -405,16 +604,16 @@ index 4c75d9c..7ee327e 100644
  
  ` : '';
 -  return `${secretRunHelpers}${FETCH_WHEN_SERVER_ANSWERS}const resolveConnection = () => {
-+  return `${secretRunHelpers}${compactHelpers}${FETCH_WHEN_SERVER_ANSWERS}const resolveConnection = () => {
++  return `${secretRunHelpers}${compactHelpers}const resolveConnection = () => {
    const url = process.env.OPENCHAMBER_AGENT_TOOL_URL
    const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
    return url && token ? { url, token } : null
-@@ -716,13 +730,16 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
+@@ -716,13 +727,16 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
        followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
          .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
      }` : ''}${includeKnowledge ? `
 -    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
-+    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK + `
++    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? LEAD_COMPACTION_HOOK + `
 +    await ctx.session.hook("context", async (draft) => { await gateCompactControlTools(draft, ctx) })` : ''}
    },
  }
@@ -422,12 +621,132 @@ index 4c75d9c..7ee327e 100644
  };
  
 -export const AGENT_TOOL_DYNAMIC_HELPERS = `${FETCH_WHEN_SERVER_ANSWERS}${PLAN_SAVE_NOTE_HELPER}const secretRunCommand = ${secretRunCommand.toString()}
-+export const AGENT_TOOL_DYNAMIC_HELPERS = `${FETCH_WHEN_SERVER_ANSWERS}${PLAN_SAVE_NOTE_HELPER}const compactWireCall = ${compactWireCall.toString()}
++export const AGENT_TOOL_DYNAMIC_HELPERS = `${PLAN_SAVE_NOTE_HELPER}const compactWireCall = ${compactWireCall.toString()}
 +const gateCompactControlTools = ${gateCompactControlTools.toString()}
 +const secretRunCommand = ${secretRunCommand.toString()}
  const secretRunCommandLine = ${secretRunCommandLine.toString()}
  const pagesWaitingForChat = new Map()
  const isAgentPrompt = ${isAgentPrompt.toString()}
+diff --git a/packages/web/server/lib/dispatch-results/status-delivery.ts b/packages/web/server/lib/dispatch-results/status-delivery.ts
+index 408f48c..5cd45ca 100644
+--- a/packages/web/server/lib/dispatch-results/status-delivery.ts
++++ b/packages/web/server/lib/dispatch-results/status-delivery.ts
+@@ -1,6 +1,6 @@
+ import { z } from 'zod';
+ import { REPORT_TOOL } from '../openchamber-control/actions.js';
+-import { OPERATOR_CHILD_NOTE_SOURCE, OPERATOR_CHILD_STATUS_NOTE } from '../openchamber-sessions/create-session.js';
++import { OPERATOR_CHILD_NOTE_SOURCE } from '../openchamber-sessions/create-session.js';
+ import { combinedOutcome, outcomeBody } from './result-text.js';
+ import { endedLine, endedText, historyNotices, inboxNotices, isLive, watchedItemSchema } from './bound-wait.js';
+ import type { ShellState } from './bound-wait.js';
+@@ -156,51 +156,9 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
+     console.log(`[dispatch-results] checked in with ${entry.sessionId} (${checkIn.reason})`);
+   };
+ 
+-  const sendSavedCheckIn = async (entry: DispatchEntry, child: Pick<WatchedChild, 'report' | 'newestIdleId'>) => {
+-    const { checkIn } = entry;
+-    if (!checkIn) return;
+-    if (!unusedReport(entry, child.report) && child.newestIdleId === entry.afterIdleId) return sendCheckIn(entry);
+-    if (checkIn.waitAt !== undefined && entry.waiting) entry.waiting = { ...entry.waiting, at: checkIn.waitAt };
+-    delete entry.checkIn;
+-    await persist([entry.id]);
+-    console.log(`[dispatch-results] dropped a check-in with ${entry.sessionId}: it went on since`);
+-  };
++  const sendSavedCheckIn = async (_entry: DispatchEntry, _child: Pick<WatchedChild, 'report' | 'newestIdleId'>) => {};
+ 
+-  const upgradeChild = async (entry: DispatchEntry) => {
+-    if (entry.statusNote === true) return;
+-    const current = await readChild(entry.sessionId);
+-    if (!current || current.ownerId !== ownerKeyOf(entry)) return;
+-    if (current.permissions.some(isReportRule) && entry.statusNote === undefined) {
+-      entry.statusNote = true;
+-      return persist([entry.id]);
+-    }
+-    if (entry.statusNote === undefined) {
+-      entry.statusNote = createMessageId(now());
+-      await persist([entry.id]);
+-    }
+-    try {
+-      await postToChild(entry.sessionId, {
+-        id: entry.statusNote, text: OPERATOR_CHILD_STATUS_NOTE, description: "Part of another session's work",
+-        metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: entry.parentSessionId }, resume: false,
+-      });
+-    } catch (error) {
+-      if (!hasStatus(error) || error.status !== 409) throw error;
+-    }
+-    const fresh = await readChild(entry.sessionId);
+-    if (!fresh || fresh.ownerId !== ownerKeyOf(entry)) return;
+-    if (!fresh.permissions.some(isReportRule)) {
+-      await writePermissions(entry.sessionId, [...fresh.permissions, REPORT_RULE]);
+-      const after = await readChild(entry.sessionId);
+-      if (after && after.ownerId !== ownerKeyOf(entry) && after.permissions.some(isReportRule)) {
+-        await writePermissions(entry.sessionId, after.permissions.filter((rule) => !isReportRule(rule)));
+-        console.log(`[dispatch-results] took the report tool back from ${entry.sessionId}: the user took it over`);
+-        return;
+-      }
+-    }
+-    entry.statusNote = true;
+-    await persist([entry.id]);
+-    console.log(`[dispatch-results] gave ${entry.sessionId} the report tool`);
+-  };
++  const upgradeChild = async (_entry: DispatchEntry) => {};
+ 
+   const mintForParent = async (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }) => {
+     entry.messageId = createMessageId(now());
+@@ -345,33 +303,16 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
+     return { hold: waitCheckMs, newTurn: false };
+   };
+ 
+-  const decide = async (entry: DispatchEntry, child: WatchedChild, turns: FollowedTurn[]): Promise<'legacy' | 'minted' | { hold: number; newTurn: boolean }> => {
+-    const target = turns.at(-1);
+-    const report = unusedReport(entry, child.report);
+-    const placement = report ? placeReport(entry, report, turns, child.newestIdleId) : null;
+-    if (report && placement === 'passed' && entry.afterIdleId) {
+-      return deliverReported(entry, child, [], { idleId: entry.afterIdleId, outcome: COMPLETED }, report);
+-    }
+-    if (!target) {
+-      const wait = entry.waiting;
+-      return wait && !wait.escalated && !entry.held && entry.afterIdleId ? watchWait(entry, child, wait, report !== null) : 'legacy';
+-    }
+-    if (!turns.every(({ outcome }) => outcome.state === 'completed')) {
+-      if (report && placement !== 'pending') entry.reportAt = report.at;
++  const decide = async (entry: DispatchEntry, _child: WatchedChild, _turns: FollowedTurn[]): Promise<'legacy'> => {
++    if (entry.waiting !== undefined || entry.checkIn !== undefined || entry.reminded !== undefined || entry.unreported !== undefined || entry.reportAt !== undefined || entry.statusNote !== undefined) {
+       delete entry.waiting;
++      delete entry.checkIn;
+       delete entry.reminded;
+-      return 'legacy';
+-    }
+-    if (placement === 'pending') return { hold: settleRecheckMs, newTurn: false };
+-    if (report) {
+-      const reported = placement !== null && placement !== 'passed' && placement !== 'by-time' ? turns.slice(0, placement.turn + 1) : turns;
+-      return deliverReported(entry, child, reported, reported.at(-1) ?? target, report);
++      delete entry.unreported;
++      delete entry.reportAt;
++      delete entry.statusNote;
++      await persist([entry.id]);
+     }
+-    if (entry.unreported) return 'legacy';
+-    if (!entry.reminded) return remind(entry, turns, target);
+-    entry.unreported = true;
+-    delete entry.reminded;
+-    delete entry.waiting;
+     return 'legacy';
+   };
+ 
+diff --git a/packages/web/server/lib/openchamber-control/render-page.ts b/packages/web/server/lib/openchamber-control/render-page.ts
+index 1892e95..e9ca757 100644
+--- a/packages/web/server/lib/openchamber-control/render-page.ts
++++ b/packages/web/server/lib/openchamber-control/render-page.ts
+@@ -262,7 +262,7 @@ export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOption
+   return { wait, answer, release };
+ };
+ 
+-const OPERATOR_CHILD_REFUSAL = 'The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message.';
++const OPERATOR_CHILD_REFUSAL = 'The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in your answer and end your turn; with result delivery active, your answer can wake the parent so it can reply with a follow-up message.';
+ 
+ const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['readSession']>, sessionId: string) => {
+   try {
 diff --git a/packages/web/server/lib/openchamber-control/service.ts b/packages/web/server/lib/openchamber-control/service.ts
 index 26feb4b..f52bfb2 100644
 --- a/packages/web/server/lib/openchamber-control/service.ts
@@ -441,6 +760,47 @@ index 26feb4b..f52bfb2 100644
        if (action === 'schedule.status') return scheduledTaskService.status();
        if (action.startsWith('schedule.')) {
          const taskID = asNonEmptyString(input.taskId);
+diff --git a/packages/web/server/lib/openchamber-sessions/create-session.ts b/packages/web/server/lib/openchamber-sessions/create-session.ts
+index 7d3017e..fc781fa 100644
+--- a/packages/web/server/lib/openchamber-sessions/create-session.ts
++++ b/packages/web/server/lib/openchamber-sessions/create-session.ts
+@@ -1,4 +1,3 @@
+-import { REPORT_TOOL } from '../openchamber-control/actions.js';
+ import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
+ import type { RemoteOwner } from '../session-lineage.js';
+ import { asNonEmptyString } from '../shared/guards.js';
+@@ -7,27 +6,13 @@ import type { OpenCodeClient, SessionCreateInput } from '@opencode/client';
+ 
+ export const OPERATOR_CHILD_NOTE_SOURCE = 'openchamber-operator-child';
+ 
+-export const OPERATOR_CHILD_RULES = [
+-  ...['question', 'openchamber_secret'].map((action) => ({ action, resource: '*', effect: 'deny' as const })),
+-  { action: REPORT_TOOL, resource: '*', effect: 'allow' as const },
+-];
+-
+-export const OPERATOR_CHILD_STATUS_NOTE = [
+-  `End every turn by calling ${REPORT_TOOL}. With result delivery active, the owner may batch routine results. Decisions and failures bypass batching.`,
+-  '- done: what was done and the proof that it works.',
+-  '- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Name it and say how many minutes it should take.',
+-  '- needs-decision: put the question in plain text in the report. With result delivery active, the report can wake the parent agent when your turn ends so it can reply.',
+-  '- failed: what stopped you.',
+-  'Keep the report brief and to the point; put full details in your answer.',
+-  'A dev server or another process you keep for later is not something you wait for. Report your status while it runs and stop it when you no longer need it.',
+-].join('\n');
++export const OPERATOR_CHILD_RULES = ['question', 'openchamber_secret'].map((action) => ({ action, resource: '*', effect: 'deny' as const }));
+ 
+ const OPERATOR_CHILD_NOTE = [
+-  'The user does not interact with this session. Your parent agent started it as part of its own work and can reply with a follow-up message.',
+-  `When you need a decision to proceed, ask your parent agent. Put the question in plain text in your answer, call ${REPORT_TOOL} with state "needs-decision" and the question, then end your turn. Do not use tools that wait for an answer, and do not draw openui-lang blocks with buttons or choices.`,
++  'The user does not interact with this session. Your parent agent started it as part of its own work and can reply with a follow-up message; your final answer goes to that agent, not to the user.',
++  'When you need a decision to proceed, ask your parent agent. Put the question in plain text in your answer and end your turn: do not use tools that wait for an answer, and do not draw openui-lang blocks with buttons or choices.',
+   'When an action is refused, do not get it done another way: say in your answer what was refused and why the work needs it.',
+-  'What you start must wake you: run a long command as a background command of your shell tool, or use wait.start. A process you detach yourself (nohup, &, tmux) wakes nobody when it ends.',
+-  OPERATOR_CHILD_STATUS_NOTE,
++  'What you start must wake you: run a long command as a background command of your shell tool, or use wait.start. A process you detach yourself (nohup, &, tmux) wakes nobody when it ends. Before your final answer, stop what you started and no longer need: an answer waits while your own work runs.',
+ ].join('\n\n');
+ 
+ export const withoutOperatorChildRules = (permissions: SessionCreateInput['permissions']) => {
 diff --git a/packages/web/server/lib/pools/queue.ts b/packages/web/server/lib/pools/queue.ts
 index 191316f..2b816a8 100644
 --- a/packages/web/server/lib/pools/queue.ts
