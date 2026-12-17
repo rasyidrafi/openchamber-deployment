@@ -398,3 +398,77 @@ index 191316f..2b816a8 100644
    } else {
      item.state = 'done';
      finish(pool);
+
+diff --git a/packages/ui/src/components/chat/message/parts/toolPresentation.tsx b/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
+index b3d8582..ee7f235 100644
+--- a/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
++++ b/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
+@@ -93,6 +93,12 @@ const getToolIconName = (toolName: string): IconName => {
+     if (tool === 'openchamber') {
+         return 'openchamber';
+     }
++    if (tool === 'openchamber_lead') {
++        return 'lead';
++    }
++    if (tool === 'openchamber_pool') {
++        return 'team';
++    }
+     if (tool === 'linear' || tool.startsWith('linear_')) {
+         return 'linear';
+     }
+diff --git a/packages/ui/src/components/sections/agents/agentPermissionModel.ts b/packages/ui/src/components/sections/agents/agentPermissionModel.ts
+index 11c8d8b..e70e0a3 100644
+--- a/packages/ui/src/components/sections/agents/agentPermissionModel.ts
++++ b/packages/ui/src/components/sections/agents/agentPermissionModel.ts
+@@ -18,7 +18,7 @@ export const BUILTIN_ACTIONS = [
+   'external_directory',
+ ] as const;
+ 
+-export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;
++export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;
+ 
+ const LEGACY_ACTIONS: ReadonlySet<string> = new Set([
+   'bash',
+diff --git a/packages/ui/src/hooks/useAssistantStatus.ts b/packages/ui/src/hooks/useAssistantStatus.ts
+index 27ed2af..750d639 100644
+--- a/packages/ui/src/hooks/useAssistantStatus.ts
++++ b/packages/ui/src/hooks/useAssistantStatus.ts
+@@ -177,6 +177,12 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
+             'file.open': 'chat.agentStatus.sessions.openFile',
+         },
+     },
++    openchamber_lead: {
++        fallback: 'chat.agentStatus.sessions.manage',
++    },
++    openchamber_pool: {
++        fallback: 'chat.agentStatus.sessions.manage',
++    },
+     openchamber_schedule: {
+         fallback: 'chat.agentStatus.schedule.update',
+         actions: {
+diff --git a/packages/ui/src/lib/opencode/tools.ts b/packages/ui/src/lib/opencode/tools.ts
+index d480146..f2a5402 100644
+--- a/packages/ui/src/lib/opencode/tools.ts
++++ b/packages/ui/src/lib/opencode/tools.ts
+@@ -534,7 +534,7 @@ const OPENCHAMBER_SECRET_TOOL = "openchamber_secret"
+ const OPENCHAMBER_WORKFLOW_TOOL = "openchamber_workflow"
+ const OPENCHAMBER_IMAGE_TOOL = "openchamber_image"
+ 
+-const OPENCHAMBER_TOOLS = new Set(["openchamber", "openchamber_schedule", "openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_notify", "openchamber_usage", "openchamber_actions", OPENCHAMBER_RENDER_TOOL, OPENCHAMBER_IMAGE_TOOL, OPENCHAMBER_SECRET_TOOL, OPENCHAMBER_WORKFLOW_TOOL])
++const OPENCHAMBER_TOOLS = new Set(["openchamber", "openchamber_lead", "openchamber_pool", "openchamber_schedule", "openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_notify", "openchamber_usage", "openchamber_actions", OPENCHAMBER_RENDER_TOOL, OPENCHAMBER_IMAGE_TOOL, OPENCHAMBER_SECRET_TOOL, OPENCHAMBER_WORKFLOW_TOOL])
+ 
+ export const isOpenChamberTool = (toolName: ToolName): boolean => OPENCHAMBER_TOOLS.has(normalizeToolName(toolName))
+ 
+diff --git a/packages/ui/src/lib/toolHelpers.ts b/packages/ui/src/lib/toolHelpers.ts
+index 80a22d0..05ac387 100644
+--- a/packages/ui/src/lib/toolHelpers.ts
++++ b/packages/ui/src/lib/toolHelpers.ts
+@@ -21,6 +21,8 @@ export interface ToolMetadata {
+ 
+ const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
+   ['openchamber', 'OpenChamber'],
++  ['openchamber_lead', 'OpenChamber Lead'],
++  ['openchamber_pool', 'OpenChamber Pool'],
+   ['openchamber_schedule', 'OpenChamber Schedule'],
+   ['openchamber_web', 'OpenChamber Web'],
+   ['openchamber_memory', 'OpenChamber Memory'],
