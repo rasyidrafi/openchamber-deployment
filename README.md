@@ -42,7 +42,14 @@ RELEASE_VERSION=2.10.2+oc.1 scripts/build-release
 
 `scripts/build-release` runs `bun install --frozen-lockfile` with `ELECTRON_SKIP_BINARY_DOWNLOAD=1`, sets `packages/web/package.json` to the release version, runs `bun run build:web`, packs with `bun pm pack` and writes `release/openchamber-web.tgz` plus `release/SHA256SUMS`.
 
-Releases are published by [build.yml](.github/workflows/build.yml) on a `vX.Y.Z-oc.N` tag (or `workflow_dispatch` with a `tag` input). The workflow prepares the patched tree, builds the tarball, runs the targeting tests (`compact-control.test.js`, `runtime.test.js`), smoke-tests a global install and attaches `openchamber-web.tgz`, `SHA256SUMS` and `install.sh` to the GitHub Release. Package versions use build metadata (`2.10.2+oc.1`) while git tags use `v2.10.2-oc.1`.
+Releases are published by [build.yml](.github/workflows/build.yml) on a `v*-oc.*` tag push (or `workflow_dispatch` with an existing `tag` input). The workflow checks out the pinned submodule, prepares the patched tree, builds only the `@openchamber/web` tarball, runs the targeted tests (`compact-control.test.js`, `runtime.test.js`), smoke-tests a global install and publishes the GitHub Release with `openchamber-web.tgz`, `SHA256SUMS` and `install.sh` using the GitHub CLI. Package versions use build metadata (`2.10.2+oc.1`) while git tags use `v2.10.2-oc.1`.
+
+To publish a release, push the tag:
+
+```sh
+git tag v2.10.2-oc.1
+git push origin main --tags
+```
 
 | Command | Effect |
 | --- | --- |
