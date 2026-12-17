@@ -1,3 +1,63 @@
+diff --git a/packages/ui/src/components/chat/message/parts/toolPresentation.tsx b/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
+index b3d8582..ee7f235 100644
+--- a/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
++++ b/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
+@@ -93,6 +93,12 @@ const getToolIconName = (toolName: string): IconName => {
+     if (tool === 'openchamber') {
+         return 'openchamber';
+     }
++    if (tool === 'openchamber_lead') {
++        return 'lead';
++    }
++    if (tool === 'openchamber_pool') {
++        return 'team';
++    }
+     if (tool === 'linear' || tool.startsWith('linear_')) {
+         return 'linear';
+     }
+diff --git a/packages/ui/src/hooks/useAssistantStatus.ts b/packages/ui/src/hooks/useAssistantStatus.ts
+index 27ed2af..750d639 100644
+--- a/packages/ui/src/hooks/useAssistantStatus.ts
++++ b/packages/ui/src/hooks/useAssistantStatus.ts
+@@ -177,6 +177,12 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
+             'file.open': 'chat.agentStatus.sessions.openFile',
+         },
+     },
++    openchamber_lead: {
++        fallback: 'chat.agentStatus.sessions.manage',
++    },
++    openchamber_pool: {
++        fallback: 'chat.agentStatus.sessions.manage',
++    },
+     openchamber_schedule: {
+         fallback: 'chat.agentStatus.schedule.update',
+         actions: {
+diff --git a/packages/ui/src/lib/opencode/tools.ts b/packages/ui/src/lib/opencode/tools.ts
+index d480146..f2a5402 100644
+--- a/packages/ui/src/lib/opencode/tools.ts
++++ b/packages/ui/src/lib/opencode/tools.ts
+@@ -534,7 +534,7 @@ const OPENCHAMBER_SECRET_TOOL = "openchamber_secret"
+ const OPENCHAMBER_WORKFLOW_TOOL = "openchamber_workflow"
+ const OPENCHAMBER_IMAGE_TOOL = "openchamber_image"
+ 
+-const OPENCHAMBER_TOOLS = new Set(["openchamber", "openchamber_schedule", "openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_notify", "openchamber_usage", "openchamber_actions", OPENCHAMBER_RENDER_TOOL, OPENCHAMBER_IMAGE_TOOL, OPENCHAMBER_SECRET_TOOL, OPENCHAMBER_WORKFLOW_TOOL])
++const OPENCHAMBER_TOOLS = new Set(["openchamber", "openchamber_lead", "openchamber_pool", "openchamber_schedule", "openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_notify", "openchamber_usage", "openchamber_actions", OPENCHAMBER_RENDER_TOOL, OPENCHAMBER_IMAGE_TOOL, OPENCHAMBER_SECRET_TOOL, OPENCHAMBER_WORKFLOW_TOOL])
+ 
+ export const isOpenChamberTool = (toolName: ToolName): boolean => OPENCHAMBER_TOOLS.has(normalizeToolName(toolName))
+ 
+diff --git a/packages/ui/src/lib/toolHelpers.ts b/packages/ui/src/lib/toolHelpers.ts
+index 80a22d0..05ac387 100644
+--- a/packages/ui/src/lib/toolHelpers.ts
++++ b/packages/ui/src/lib/toolHelpers.ts
+@@ -21,6 +21,8 @@ export interface ToolMetadata {
+ 
+ const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
+   ['openchamber', 'OpenChamber'],
++  ['openchamber_lead', 'OpenChamber Lead'],
++  ['openchamber_pool', 'OpenChamber Pool'],
+   ['openchamber_schedule', 'OpenChamber Schedule'],
+   ['openchamber_web', 'OpenChamber Web'],
+   ['openchamber_memory', 'OpenChamber Memory'],
 diff --git a/packages/web/server/lib/agent-tool/external-plugin-fragment.ts b/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
 index e869848..5562291 100644
 --- a/packages/web/server/lib/agent-tool/external-plugin-fragment.ts
@@ -22,7 +82,7 @@ index e869848..5562291 100644
        if (!resolveConnection()) return
        if (isAgentPrompt(event.metadata)) return
 diff --git a/packages/web/server/lib/agent-tool/runtime.test.js b/packages/web/server/lib/agent-tool/runtime.test.js
-index 54c3cb0..d07a636 100644
+index 54c3cb0..304f68e 100644
 --- a/packages/web/server/lib/agent-tool/runtime.test.js
 +++ b/packages/web/server/lib/agent-tool/runtime.test.js
 @@ -12,7 +12,7 @@ import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
@@ -34,13 +94,15 @@ index 54c3cb0..d07a636 100644
  
  const temporaryDirectories = [];
  
-@@ -473,9 +473,12 @@ describe('managed agent tool runtime', () => {
+@@ -473,9 +473,14 @@ describe('managed agent tool runtime', () => {
      expect(preparedEnv.OPENCHAMBER_AGENT_TOOL_TOKEN).toMatch(/^[A-Za-z0-9_-]+$/);
      const tool = await loadTools(dataDir, 'schema');
      expect(tool.openchamber).not.toHaveProperty('title');
 -    expect(tool.openchamber.input.properties.action.enum).toEqual(
 -      OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS.map(({ action }) => action),
 -    );
++    expect(tool.openchamber_lead.options).toEqual({ codemode: true, permission: 'openchamber' });
++    expect(tool.openchamber_pool.options).toEqual({ codemode: true, permission: 'openchamber' });
 +    expect(tool.openchamber.input.properties.action.enum).toEqual([
 +      'projects.list', 'models.search', 'machines.list', 'session.create', 'session.send',
 +      'session.list', 'session.messages', 'session.archive', 'session.fork', 'session.moveToWorktree',
@@ -50,7 +112,7 @@ index 54c3cb0..d07a636 100644
      expect(tool.openchamber.input.properties.action.enum).not.toContain('schedule.status');
      expect(tool.openchamber.description).toContain('A dispatch returns at once');
      expect(tool.openchamber.description).toContain('returnResult brings its final answer back here');
-@@ -487,7 +490,10 @@ describe('managed agent tool runtime', () => {
+@@ -487,7 +492,10 @@ describe('managed agent tool runtime', () => {
      const controlParameters = tool.openchamber.input.properties.parameters.properties;
      expect(controlParameters).not.toHaveProperty('wait');
      expect(controlParameters).not.toHaveProperty('timeout');
@@ -62,7 +124,7 @@ index 54c3cb0..d07a636 100644
      expect(tool.openchamber.input.properties.parameters.properties.sessionId).toEqual({ type: 'string' });
    });
  
-@@ -509,8 +515,9 @@ describe('managed agent tool runtime', () => {
+@@ -509,8 +517,9 @@ describe('managed agent tool runtime', () => {
      expect(Object.keys(tool.openchamber_web.input.properties.parameters.properties)).toContain('label');
      expect(Object.keys(tool.openchamber_web.input.properties.parameters.properties)).toContain('value');
      expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('selector');
@@ -74,7 +136,7 @@ index 54c3cb0..d07a636 100644
      // A pull request is waited on through wait.start; pr.watch stays off the agent's list.
      expect(controlActions).toContain('wait.start');
      expect(controlActions).not.toContain('pr.watch');
-@@ -794,7 +801,7 @@ describe('managed agent tool runtime', () => {
+@@ -794,7 +803,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: true });
      const tool = await loadTools(dataDir, 'memory');
  
@@ -83,7 +145,7 @@ index 54c3cb0..d07a636 100644
      expect(Object.keys(tool.openchamber_memory.input.properties.parameters.properties).sort())
        .toEqual(['body', 'memoryId', 'scope', 'title', 'type']);
      // Memory inputs must not leak into the control tool's schema, which the
-@@ -807,7 +814,7 @@ describe('managed agent tool runtime', () => {
+@@ -807,7 +816,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false });
      const tool = await loadTools(dataDir, 'nomemory');
  
@@ -92,7 +154,7 @@ index 54c3cb0..d07a636 100644
    });
  
    it('injects the plugin when memory is the only tool left on', async () => {
-@@ -823,14 +830,14 @@ describe('managed agent tool runtime', () => {
+@@ -823,14 +832,14 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeNotify: true });
      const tool = await loadTools(dataDir, 'notify');
  
@@ -109,7 +171,7 @@ index 54c3cb0..d07a636 100644
    });
  
    it('exposes image generation as its own tool only when switched on, never behind Code Mode', async () => {
-@@ -838,7 +845,7 @@ describe('managed agent tool runtime', () => {
+@@ -838,7 +847,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeImage: true });
      const tool = await loadTools(dataDir, 'image');
  
@@ -118,7 +180,7 @@ index 54c3cb0..d07a636 100644
      expect(Object.keys(tool.openchamber_image.input.properties.parameters.properties).sort())
        .toEqual(['aspect', 'count', 'images', 'path', 'prompt', 'resolution']);
      expect(tool.openchamber_image.options).toEqual({ codemode: false });
-@@ -852,7 +859,7 @@ describe('managed agent tool runtime', () => {
+@@ -852,7 +861,7 @@ describe('managed agent tool runtime', () => {
      const tool = await loadTools(dataDir, 'usage', {}, [], namespaces);
  
      expect(Object.keys(tool)).toEqual(['openchamber_usage']);
@@ -127,7 +189,7 @@ index 54c3cb0..d07a636 100644
      expect(tool.openchamber_usage.options).toEqual({ codemode: true });
      // Its catalog line names when to read it, so agents do not check limits before every task.
      expect(namespaces).toEqual([expect.objectContaining({ name: 'openchamber_usage', description: expect.stringContaining('when the user asks about limits') })]);
-@@ -994,7 +1001,7 @@ describe('managed agent tool runtime', () => {
+@@ -994,7 +1003,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
      const tool = await loadTools(dataDir, 'render');
  
@@ -136,7 +198,7 @@ index 54c3cb0..d07a636 100644
      expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'title', 'ui']);
      expect(tool.openchamber_render.input.properties.parameters.properties.answerLater.type).toBe('boolean');
      // It names the clients that cannot answer such a page, and where the question must be.
-@@ -1279,7 +1286,7 @@ describe('managed agent tool runtime', () => {
+@@ -1279,7 +1288,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: false, includeMemory: false });
      const tools = await loadTools(dataDir, 'schedule');
  
@@ -145,7 +207,7 @@ index 54c3cb0..d07a636 100644
      const scheduleActions = tools.openchamber_schedule.input.properties.action.enum;
      expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle']);
      expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
-@@ -1334,8 +1341,10 @@ describe('managed agent tool runtime', () => {
+@@ -1334,8 +1343,10 @@ describe('managed agent tool runtime', () => {
        'openchamber',
        'openchamber_image',
        'openchamber_knowledge',
@@ -156,16 +218,23 @@ index 54c3cb0..d07a636 100644
        'openchamber_render',
        'openchamber_report',
        'openchamber_schedule',
-@@ -1535,7 +1544,7 @@ describe('managed agent tool runtime', () => {
+@@ -1535,10 +1546,12 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
      const namespaces = [];
      const { openchamber_render: render, openchamber_report: report, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
 -    const names = ['openchamber', 'openchamber_knowledge', 'openchamber_memory', 'openchamber_notify', 'openchamber_schedule', 'openchamber_web'];
 +    const names = ['openchamber', 'openchamber_knowledge', 'openchamber_lead', 'openchamber_memory', 'openchamber_notify', 'openchamber_pool', 'openchamber_schedule', 'openchamber_web'];
      expect(Object.keys(behindExecute).sort()).toEqual(names);
-     for (const tool of Object.values(behindExecute)) {
-       expect(tool.options).toEqual({ codemode: true });
-@@ -1551,7 +1560,7 @@ describe('managed agent tool runtime', () => {
+-    for (const tool of Object.values(behindExecute)) {
+-      expect(tool.options).toEqual({ codemode: true });
++    for (const [name, tool] of Object.entries(behindExecute)) {
++      expect(tool.options).toEqual(name === 'openchamber_lead' || name === 'openchamber_pool'
++        ? { codemode: true, permission: 'openchamber' }
++        : { codemode: true });
+     }
+     expect(render.options).toEqual({ codemode: false });
+     expect(report.options).toEqual({ codemode: false });
+@@ -1551,7 +1564,7 @@ describe('managed agent tool runtime', () => {
      await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
      const fewer = [];
      await loadTools(dataDir, 'fewer', {}, [], fewer);
@@ -175,7 +244,7 @@ index 54c3cb0..d07a636 100644
  
    it('refuses to inject a plugin with no tools in it', async () => {
 diff --git a/packages/web/server/lib/agent-tool/runtime.ts b/packages/web/server/lib/agent-tool/runtime.ts
-index 4c75d9c..47c790f 100644
+index 4c75d9c..7ee327e 100644
 --- a/packages/web/server/lib/agent-tool/runtime.ts
 +++ b/packages/web/server/lib/agent-tool/runtime.ts
 @@ -4,7 +4,6 @@ import path from 'node:path';
@@ -215,7 +284,7 @@ index 4c75d9c..47c790f 100644
    codeMode: boolean;
    answers?: { waitsWhen: string; closedInChatNote: string; connectionLostNote: string } | null;
 -  secretRun?: boolean; shareFields?: readonly string[] | null;
-+  secretRun?: boolean; shareFields?: readonly string[] | null; compact?: boolean;
++  secretRun?: boolean; shareFields?: readonly string[] | null; compact?: boolean; permission?: string;
  }
  
  export interface ResultFields {
@@ -231,12 +300,12 @@ index 4c75d9c..47c790f 100644
  
  const TERMINAL_PARAMETER_PROPERTIES = {
    directory: { type: 'string', description: "terminal.list: an absolute folder to list instead of this session's" },
-@@ -485,12 +489,13 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
+@@ -485,16 +489,17 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
          }
  `;
  
 -const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null }: ToolEntryOptions) => {
-+const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null, compact = false }: ToolEntryOptions) => {
++const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null, compact = false, permission }: ToolEntryOptions) => {
    const normalizeBooleans = booleanNormalizationBlock(parameters);
    const reviveDependsOn = dependsOnRevivalBlock(parameters);
    const [definition] = definitions;
@@ -246,6 +315,11 @@ index 4c75d9c..47c790f 100644
    return String.raw`    tools.add({
        name: ${JSON.stringify(name)},
        description: ${JSON.stringify(description)},
+-      options: { codemode: ${codeMode ? 'true' : 'false'} },
++      options: { codemode: ${codeMode ? 'true' : 'false'}${permission ? `, permission: ${JSON.stringify(permission)}` : ''} },
+       input: {
+         type: "object",
+         properties: {
 @@ -520,7 +525,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
              if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
            } catch {}
@@ -295,8 +369,8 @@ index 4c75d9c..47c790f 100644
  export const buildAgentToolEntries = ({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }: Required<PluginOptions>) => ({
 -  control: includeControl ? createToolEntry({ name: 'openchamber', description: CONTROL_TOOL_DESCRIPTION, definitions: OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, parameters: CONTROL_PARAMETER_PROPERTIES, codeMode: true })
 +  control: includeControl ? createToolEntry({ name: 'openchamber', description: CONTROL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.control.definitions, parameters: COMPACT_SCHEMA.control.parameters, codeMode: true, compact: true })
-+    + createToolEntry({ name: 'openchamber_lead', description: COMPACT_LEAD_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.lead.definitions, parameters: COMPACT_SCHEMA.lead.parameters, codeMode: true, compact: true })
-+    + createToolEntry({ name: 'openchamber_pool', description: COMPACT_POOL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.pool.definitions, parameters: COMPACT_SCHEMA.pool.parameters, codeMode: true, compact: true })
++    + createToolEntry({ name: 'openchamber_lead', description: COMPACT_LEAD_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.lead.definitions, parameters: COMPACT_SCHEMA.lead.parameters, codeMode: true, compact: true, permission: 'openchamber' })
++    + createToolEntry({ name: 'openchamber_pool', description: COMPACT_POOL_TOOL_DESCRIPTION, definitions: COMPACT_SCHEMA.pool.definitions, parameters: COMPACT_SCHEMA.pool.parameters, codeMode: true, compact: true, permission: 'openchamber' })
      + createToolEntry({ name: REPORT_TOOL, description: REPORT_TOOL_DESCRIPTION, definitions: OPENCHAMBER_REPORT_ACTION_DEFINITIONS, parameters: REPORT_PARAMETER_PROPERTIES, codeMode: false }) : '',
    schedule: includeSchedule ? createToolEntry({ name: 'openchamber_schedule', description: SCHEDULE_TOOL_DESCRIPTION, definitions: OPENCHAMBER_SCHEDULE_ACTION_DEFINITIONS, parameters: SCHEDULE_PARAMETER_PROPERTIES, codeMode: true }) : '',
    web: includeWeb ? createToolEntry({ name: 'openchamber_web', description: WEB_TOOL_DESCRIPTION, definitions: OPENCHAMBER_WEB_ACTION_DEFINITIONS, parameters: WEB_PARAMETER_PROPERTIES, codeMode: true }) : '',
@@ -398,77 +472,3 @@ index 191316f..2b816a8 100644
    } else {
      item.state = 'done';
      finish(pool);
-
-diff --git a/packages/ui/src/components/chat/message/parts/toolPresentation.tsx b/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
-index b3d8582..ee7f235 100644
---- a/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
-+++ b/packages/ui/src/components/chat/message/parts/toolPresentation.tsx
-@@ -93,6 +93,12 @@ const getToolIconName = (toolName: string): IconName => {
-     if (tool === 'openchamber') {
-         return 'openchamber';
-     }
-+    if (tool === 'openchamber_lead') {
-+        return 'lead';
-+    }
-+    if (tool === 'openchamber_pool') {
-+        return 'team';
-+    }
-     if (tool === 'linear' || tool.startsWith('linear_')) {
-         return 'linear';
-     }
-diff --git a/packages/ui/src/components/sections/agents/agentPermissionModel.ts b/packages/ui/src/components/sections/agents/agentPermissionModel.ts
-index 11c8d8b..e70e0a3 100644
---- a/packages/ui/src/components/sections/agents/agentPermissionModel.ts
-+++ b/packages/ui/src/components/sections/agents/agentPermissionModel.ts
-@@ -18,7 +18,7 @@ export const BUILTIN_ACTIONS = [
-   'external_directory',
- ] as const;
- 
--export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;
-+export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_lead', 'openchamber_pool', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;
- 
- const LEGACY_ACTIONS: ReadonlySet<string> = new Set([
-   'bash',
-diff --git a/packages/ui/src/hooks/useAssistantStatus.ts b/packages/ui/src/hooks/useAssistantStatus.ts
-index 27ed2af..750d639 100644
---- a/packages/ui/src/hooks/useAssistantStatus.ts
-+++ b/packages/ui/src/hooks/useAssistantStatus.ts
-@@ -177,6 +177,12 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
-             'file.open': 'chat.agentStatus.sessions.openFile',
-         },
-     },
-+    openchamber_lead: {
-+        fallback: 'chat.agentStatus.sessions.manage',
-+    },
-+    openchamber_pool: {
-+        fallback: 'chat.agentStatus.sessions.manage',
-+    },
-     openchamber_schedule: {
-         fallback: 'chat.agentStatus.schedule.update',
-         actions: {
-diff --git a/packages/ui/src/lib/opencode/tools.ts b/packages/ui/src/lib/opencode/tools.ts
-index d480146..f2a5402 100644
---- a/packages/ui/src/lib/opencode/tools.ts
-+++ b/packages/ui/src/lib/opencode/tools.ts
-@@ -534,7 +534,7 @@ const OPENCHAMBER_SECRET_TOOL = "openchamber_secret"
- const OPENCHAMBER_WORKFLOW_TOOL = "openchamber_workflow"
- const OPENCHAMBER_IMAGE_TOOL = "openchamber_image"
- 
--const OPENCHAMBER_TOOLS = new Set(["openchamber", "openchamber_schedule", "openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_notify", "openchamber_usage", "openchamber_actions", OPENCHAMBER_RENDER_TOOL, OPENCHAMBER_IMAGE_TOOL, OPENCHAMBER_SECRET_TOOL, OPENCHAMBER_WORKFLOW_TOOL])
-+const OPENCHAMBER_TOOLS = new Set(["openchamber", "openchamber_lead", "openchamber_pool", "openchamber_schedule", "openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_notify", "openchamber_usage", "openchamber_actions", OPENCHAMBER_RENDER_TOOL, OPENCHAMBER_IMAGE_TOOL, OPENCHAMBER_SECRET_TOOL, OPENCHAMBER_WORKFLOW_TOOL])
- 
- export const isOpenChamberTool = (toolName: ToolName): boolean => OPENCHAMBER_TOOLS.has(normalizeToolName(toolName))
- 
-diff --git a/packages/ui/src/lib/toolHelpers.ts b/packages/ui/src/lib/toolHelpers.ts
-index 80a22d0..05ac387 100644
---- a/packages/ui/src/lib/toolHelpers.ts
-+++ b/packages/ui/src/lib/toolHelpers.ts
-@@ -21,6 +21,8 @@ export interface ToolMetadata {
- 
- const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
-   ['openchamber', 'OpenChamber'],
-+  ['openchamber_lead', 'OpenChamber Lead'],
-+  ['openchamber_pool', 'OpenChamber Pool'],
-   ['openchamber_schedule', 'OpenChamber Schedule'],
-   ['openchamber_web', 'OpenChamber Web'],
-   ['openchamber_memory', 'OpenChamber Memory'],
