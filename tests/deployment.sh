@@ -47,6 +47,12 @@ for patch in compact-control-tool own-release; do
 PATCH
   previous=$patch
 done
+cat > patches/remote-machines.patch <<'PATCH'
+--- /dev/null
++++ b/packages/web/server/lib/agent-tool/remote.ts
+@@ -0,0 +1 @@
++remote-machines
+PATCH
 
 scripts/sync-upstream v1.0.9
 cp .upstream/.openchamber-source.json before
@@ -56,6 +62,7 @@ cmp before .upstream/.openchamber-source.json
 node -e 'const s=require("./.upstream/.openchamber-source.json"); if(s.upstreamVersion!=="1.0.0"||s.tag!=="v1.0.9") process.exit(1)'
 [[ $(cat .upstream/packages/web/server/lib/agent-tool/runtime.ts) == own-release ]]
 [[ $(cat .upstream/packages/web/server/lib/agent-tool/compact-control.ts) == 'export const overlay = true;' ]]
+[[ $(cat .upstream/packages/web/server/lib/agent-tool/remote.ts) == remote-machines ]]
 scripts/sync-upstream
 scripts/prepare-upstream
 [[ $(git -C openchamber describe --tags --exact-match) == v1.0.10 ]]
