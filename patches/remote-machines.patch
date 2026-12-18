@@ -1,14 +1,15 @@
 diff --git a/packages/ui/src/apps/MobileProjectEditSurface.tsx b/packages/ui/src/apps/MobileProjectEditSurface.tsx
-index 2b151cdcce..34a37daa9b 100644
+index 2b151cdcce..cc3d6b5178 100644
 --- a/packages/ui/src/apps/MobileProjectEditSurface.tsx
 +++ b/packages/ui/src/apps/MobileProjectEditSurface.tsx
-@@ -11,6 +11,13 @@ import { PROJECT_ICONS, PROJECT_ICON_MAP, ProjectIconImage, iconBackgroundForPro
+@@ -11,6 +11,14 @@ import { PROJECT_ICONS, PROJECT_ICON_MAP, ProjectIconImage, iconBackgroundForPro
  import { COLOR_PRESETS } from '@/lib/colorPresets';
  import { cn } from '@/lib/utils';
  import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 +import { formatDirectoryName } from '@/lib/utils';
 +import { checkIsGitRepository } from '@/lib/gitApi';
 +import { discoverRemoteProjectIcon, removeRemoteProjectIcon, updateRemoteProjectMeta } from '@/lib/locations/machine-projects-api';
++import { machinePathOf } from '@/lib/locations/location';
 +import { machineProjectRefOf } from '@/lib/locations/machine-project';
 +import { refreshRemoteProjectsNode, remoteNodeProjectsOf, useRemoteProjectsStore } from '@/lib/locations/remote-projects-store';
 +import { useNodeMark } from '@/lib/locations/nodes-store';
@@ -16,7 +17,7 @@ index 2b151cdcce..34a37daa9b 100644
  import { useProjectsStore } from '@/stores/useProjectsStore';
  import { useUIStore } from '@/stores/useUIStore';
  import { SpaceRow } from '@/components/session/spaces/SpaceRow';
-@@ -106,14 +113,25 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+@@ -106,14 +114,25 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
    const updateProjectMeta = useProjectsStore((state) => state.updateProjectMeta);
    const discoverProjectIcon = useProjectsStore((state) => state.discoverProjectIcon);
    const removeProjectIcon = useProjectsStore((state) => state.removeProjectIcon);
@@ -43,7 +44,7 @@ index 2b151cdcce..34a37daa9b 100644
    const [worktreeToDelete, setWorktreeToDelete] = React.useState<WorktreeMetadata | null>(null);
  
    const projectId = project?.id ?? null;
-@@ -127,14 +145,64 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+@@ -127,14 +146,64 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
    }, [open, projectId]);
  
    const projectPath = normalizePath(project?.path);
@@ -111,7 +112,7 @@ index 2b151cdcce..34a37daa9b 100644
      updateProjectMeta(project.id, meta);
      onClose();
    };
-@@ -142,12 +210,19 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+@@ -142,12 +211,19 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
    const handleDiscoverIcon = () => {
      if (!project || isDiscovering) return;
      setIsDiscovering(true);
@@ -133,7 +134,7 @@ index 2b151cdcce..34a37daa9b 100644
          if (result.skipped) {
            toast.success(t('projectEditDialog.toast.customIconAlreadySet'));
            return;
-@@ -159,11 +234,18 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+@@ -159,11 +235,18 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
  
    const handleRemoveDiscoveredIcon = () => {
      if (!project) return;
@@ -153,7 +154,7 @@ index 2b151cdcce..34a37daa9b 100644
        toast.success(t('projectEditDialog.toast.iconRemoved'));
      });
    };
-@@ -187,7 +269,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+@@ -187,7 +270,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
              size="sm"
              aria-label={t('projectEditDialog.actions.save')}
              onClick={handleSave}
@@ -162,7 +163,18 @@ index 2b151cdcce..34a37daa9b 100644
              style={{ touchAction: 'manipulation' }}
            >
              <RiCheckLine className="size-4" />
-@@ -339,7 +421,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+@@ -230,8 +313,8 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
+                 placeholder={t('projectEditDialog.field.namePlaceholder')}
+                 className="h-11"
+               />
+-              <p className="truncate typography-meta text-muted-foreground" title={project.path}>
+-                {project.path}
++              <p className="truncate typography-meta text-muted-foreground" title={machinePathOf(project.path)}>
++                {machinePathOf(project.path)}
+               </p>
+             </div>
+ 
+@@ -339,7 +422,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                </div>
              ) : null}
  
@@ -635,6 +647,37 @@ index 6424d0bc4f..e12068b01b 100644
      const project = projects.find((entry) => entry.id === projectId || createProjectIdFromPath(entry.path) === projectId);
      return project?.label?.trim() || project?.path || projectId;
    };
+diff --git a/packages/ui/src/components/sections/projects/ProjectSettingsHeader.tsx b/packages/ui/src/components/sections/projects/ProjectSettingsHeader.tsx
+index 0cf48e953a..2b899d6d97 100644
+--- a/packages/ui/src/components/sections/projects/ProjectSettingsHeader.tsx
++++ b/packages/ui/src/components/sections/projects/ProjectSettingsHeader.tsx
+@@ -19,6 +19,7 @@ import {
+   resolveProjectColor,
+ } from '@/lib/projectMeta';
+ import { isHexColor } from '@/lib/colorPresets';
++import { machinePathOf } from '@/lib/locations/location';
+ import { useThemeSystem } from '@/contexts/useThemeSystem';
+ import { useI18n } from '@/lib/i18n';
+ import { cn } from '@/lib/utils';
+@@ -193,6 +194,7 @@ export const ProjectSettingsHeader: React.FC<{ form: ProjectIdentityFormState }>
+   };
+ 
+   if (!form.project) return null;
++  const displayPath = machinePathOf(form.project.path);
+ 
+   return (
+     <div className="flex min-w-0 items-center gap-3">
+@@ -247,8 +249,8 @@ export const ProjectSettingsHeader: React.FC<{ form: ProjectIdentityFormState }>
+           aria-label={t('settings.projects.page.field.projectName')}
+           className="-ms-2 w-full max-w-[24rem] bg-transparent px-2 [&:not(:hover):not(:focus)]:shadow-none typography-settings-section-title md:typography-settings-section-title"
+         />
+-        <p className="truncate typography-meta text-muted-foreground" title={form.project.path}>
+-          {form.project.path}
++        <p className="truncate typography-meta text-muted-foreground" title={displayPath}>
++          {displayPath}
+         </p>
+       </div>
+     </div>
 diff --git a/packages/ui/src/components/sections/projects/ProjectsMachinePicker.tsx b/packages/ui/src/components/sections/projects/ProjectsMachinePicker.tsx
 new file mode 100644
 index 0000000000..54a2104d10
